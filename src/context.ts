@@ -1,7 +1,7 @@
 import type { Studio } from './studio.ts'
 import type { Part } from './project.ts'
 import { camera, world, uid } from './project.ts'
-import { session as s } from './session.ts'
+import { editingCamera, session as s } from './session.ts'
 import { $, notify } from './ui.ts'
 import type { Icon } from './ui.ts'
 import { action, installMenu, more } from './quickMenu.ts'
@@ -15,6 +15,7 @@ import { accents, setAccent } from './themes.ts'
 import { modelInfo } from './modelInfo.ts'
 import {
   editItems,
+  cameraItems,
   animationItems,
   timelineTime,
   colorAt,
@@ -261,6 +262,8 @@ export function installContext(a: Studio) {
     const shot = el.closest('.shots>div')?.querySelector<HTMLButtonElement>('[data-act^="shot:"]')
     if (shot) {
       const idx = Number(shot.dataset.act!.split(':')[1])
+      if (editingCamera())
+        return [cmd('套用到当前镜头帧', 'Camera', 'shot:' + idx), 'line', ...cameraItems(a)]
       const saved = a.p.shots![idx]
       return [
         cmd('切换到此机位', 'Camera', 'shot:' + idx),
@@ -305,6 +308,20 @@ export function installContext(a: Studio) {
       ]
     }
     if (s.mode === 'paint') return paintItems(a)
+    if (editingCamera()) {
+      const range = el.closest('.range')
+      const field = range?.querySelector<HTMLInputElement>('[data-field]')?.dataset.field
+      if (field?.startsWith('c.')) {
+        const key = field.slice(2) as keyof ReturnType<typeof camera>
+        return [
+          action('重置' + (range?.querySelector('label')?.textContent || '此项'), 'RotateCcw', () =>
+            a.commit(() => a.changeCamera((c) => Object.assign(c, { [key]: camera()[key] }))),
+          ),
+          ...cameraItems(a),
+        ]
+      }
+      return cameraItems(a)
+    }
     if (s.mode === 'animate') return animationItems(a, a.current, s.time)
     if (el.closest('#uvMap,.map-wrapper') && a.current)
       return [
@@ -385,10 +402,10 @@ export function installContext(a: Studio) {
         ])
       if (s.mode === 'animate') {
         if (el.closest('.timeline')) {
-          const time = timelineTime(a, el, x)
-          a.stop()
-          a.seek(time)
-          a.props(true)
+          const track = el.closest<HTMLElement>('[data-track]')?.dataset.track
+          const time = el.closest('.lane-label') ? s.time : timelineTime(a, el, x)
+          a.jump(time, track === 'camera' || track === 'parts' ? track : s.track)
+          if (editingCamera()) return launch('镜头 · ' + time.toFixed(2) + ' 秒', cameraItems(a))
           return launch(
             (a.current?.name || a.clip.name) + ' · ' + time.toFixed(2) + ' 秒',
             animationItems(a, a.current, time),
@@ -398,7 +415,7 @@ export function installContext(a: Studio) {
           cmd(s.playing ? '暂停' : '播放', 'Play', 'play', '空格'),
           cmd('添加动画片段', 'Plus', 'addClip'),
           cmd('生成挥手动画', 'WandSparkles', 'wave'),
-          cmd('定格拍摄', 'Camera', 'mode:photo'),
+          cmd('定格拍摄', 'Camera', 'freeze'),
           cmd('导出动画', 'Download', 'export'),
         ])
       }
@@ -431,6 +448,12 @@ export function installContext(a: Studio) {
           hit && info(hit.n),
         ])
       a.stop()
+      if (editingCamera())
+        return launch('镜头 · ' + s.time.toFixed(2) + ' 秒', [
+          ...cameraItems(a),
+          more('取景', 'Focus', [center(), angles(), cmd('重置镜头', 'RotateCcw', 'resetTab')]),
+          joint && info(joint),
+        ])
       return launch(joint?.name || '动画', [
         ...animationItems(a, joint || a.current, s.time),
         joint && info(joint),

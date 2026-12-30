@@ -1,5 +1,5 @@
 import { defaultTransform, pivot } from './actions.ts'
-import { session as s } from './session.ts'
+import { editingCamera, session as s } from './session.ts'
 import { clamp, round, zero } from './project.ts'
 import type { V3, World, CameraState } from './project.ts'
 import type { Studio } from './studio.ts'
@@ -87,15 +87,22 @@ export function setField(a: Studio, el: HTMLInputElement | HTMLSelectElement, fi
       return
     case 'clip':
       a.stop()
+      a.freeView = undefined
       s.activeClip = Number(value)
       s.time = 0
       a.layout()
+      a.persist()
       return
     case 'time':
-      if (s.playing) a.stop()
-      a.seek(num)
-      if (finish) a.props(true)
+    case 'cameraTime': {
+      if (s.playing) a.stop(true)
+      if (!finish) a.seek(num)
+      else {
+        el.blur()
+        a.jump(num, key === 'time' ? 'parts' : 'camera')
+      }
       return
+    }
     case 'loop':
       s.loop = !!fieldValue
       return
@@ -105,14 +112,15 @@ export function setField(a: Studio, el: HTMLInputElement | HTMLSelectElement, fi
   let build = false,
     refresh = false
   if (group === 'c') {
-    setKey(p.camera, k as keyof CameraState, fieldValue)
+    a.changeCamera((camera) => setKey(camera, k as keyof CameraState, fieldValue))
+    if (editingCamera()) refresh = true
     if (k === 'fov' || k === 'lens') {
       document.querySelectorAll('.lens-options .on').forEach((b) => b.classList.remove('on'))
       refresh = true
     }
   } else if (group === 'w') {
     setKey(p.world, k as keyof World, fieldValue)
-    if (k === 'grid') tools(p)
+    if (k === 'grid') tools(p, a.viewport.camera, !!a.freeView)
     if (['top', 'bottom'].includes(k) && ['image', 'clear'].includes(p.world.sky))
       p.world.sky = 'gradient'
   } else if (key === 'relief') {
@@ -125,7 +133,11 @@ export function setField(a: Studio, el: HTMLInputElement | HTMLSelectElement, fi
     refresh = true
   } else if (key === 'duration') {
     const clip = a.clip
-    const min = Math.max(0.1, ...Object.values(clip.tracks).map((t) => t.at(-1)?.time || 0))
+    const min = Math.max(
+      0.1,
+      clip.camera?.keys.at(-1)?.time ?? 0,
+      ...Object.values(clip.tracks).map((t) => t.at(-1)?.time || 0),
+    )
     clip.duration = Math.max(min, round(num))
     s.time = Math.min(s.time, clip.duration)
     if (finish && num < min) notify('先移除末尾关键帧，再缩短时长')

@@ -1,7 +1,7 @@
 import { clamp, round } from './project.ts'
 import type { CameraState } from './project.ts'
 import { locked, reparent } from './actions.ts'
-import { session as s } from './session.ts'
+import { editingCamera, session as s } from './session.ts'
 import { $, notify } from './ui.ts'
 import { hitTest } from './interaction.ts'
 import { drawAtlas, unwrap } from './paint.ts'
@@ -30,7 +30,21 @@ export function pointer(
     if (wheelTimer) {
       clearTimeout(wheelTimer)
       wheelTimer = 0
-      a.finish()
+      a.finishCamera()
+    }
+  }
+  const adjustCamera = (fn: (camera: CameraState) => void) => {
+    try {
+      a.changeCamera(fn)
+      a.updateCameraFields()
+      a.invalidate()
+      return true
+    } catch (error) {
+      drag = undefined
+      wheelTimer = 0
+      scene.classList.remove('dragging')
+      void a.recover(error)
+      return false
     }
   }
   const stroke = (e: PointerEvent, atlas = false) => {
@@ -106,18 +120,20 @@ export function pointer(
     e.preventDefault()
     const op: Drag['op'] = atlas
       ? 'atlas'
-      : e.button === 2 || e.button === 1 || s.tool === 'pan'
-        ? 'pan'
-        : s.tool === 'zoom'
-          ? 'zoom'
-          : s.mode === 'paint' && !a.space
-            ? 'paint'
-            : 'rotate'
+      : s.mode === 'paint' && e.button === 1
+        ? 'rotate'
+        : e.button === 2 || e.button === 1 || s.tool === 'pan'
+          ? 'pan'
+          : s.tool === 'zoom'
+            ? 'zoom'
+            : s.mode === 'paint' && !a.space
+              ? 'paint'
+              : 'rotate'
     drag = {
       id: e.pointerId,
       x: e.clientX,
       y: e.clientY,
-      camera: { ...a.p.camera },
+      camera: { ...a.viewport.camera },
       op,
       moved: false,
       right: e.button === 2,
@@ -141,16 +157,17 @@ export function pointer(
     if (!drag.moved && Math.hypot(dx, dy) < 3) return
     if (!drag.moved) a.begin()
     drag.moved = true
-    const c = a.p.camera,
-      b = drag.camera
+    const b = drag.camera
+    const c = { ...b }
+    const filming = s.mode === 'photo' || s.mode === 'animate'
     const r = scene.getBoundingClientRect()
     if (drag.op === 'pan') {
       const scale =
         (((134 * 100) / b.zoom / Math.min(r.width, r.height)) *
           (1 +
             (b.kind === 'perspective' ? Math.max(0, b.fov - 42) * 0.0034 : 0) +
-            (s.mode === 'photo' ? Math.max(0, b.lens) * 0.0011 : 0))) /
-        (s.mode === 'photo' ? 1 : s.mode === 'paint' ? 0.94 : 0.87)
+            (s.mode === 'photo' || editingCamera() ? Math.max(0, b.lens) * 0.0011 : 0))) /
+        (filming ? 1 : s.mode === 'paint' ? 0.94 : 0.87)
       c.x = round(clamp(b.x + dx * scale, -2000, 2000))
       c.y = round(clamp(b.y + dy * scale, -2000, 2000))
     } else if (drag.op === 'zoom') c.zoom = clamp(Math.round(b.zoom * Math.exp(-dy * 0.01)), 20, 300)
@@ -158,8 +175,7 @@ export function pointer(
       c.yaw = round(((((b.yaw - (dx * 230) / r.width + 180) % 360) + 360) % 360) - 180)
       c.pitch = round(clamp(b.pitch + (dy * 180) / r.height, -89, 89))
     }
-    a.updateCameraFields()
-    a.invalidate()
+    adjustCamera((camera) => Object.assign(camera, c))
   })
   function end(e: PointerEvent) {
     if (!drag || drag.id !== e.pointerId) return
@@ -175,14 +191,14 @@ export function pointer(
       a.props(true)
       left(a.p)
       a.invalidate()
-    } else if (last.moved) a.finish()
+    } else if (last.moved) a.finishCamera()
     else if (
       e.type === 'pointerup' &&
       last.right &&
       Math.hypot(e.clientX - last.x, e.clientY - last.y) < 3
     )
       context(e)
-    else if (e.type === 'pointerup' && last.op === 'rotate' && s.mode !== 'paint') {
+    else if (e.type === 'pointerup' && last.op === 'rotate' && s.mode !== 'paint' && !editingCamera()) {
       const hit = hitTest(a.stage, a.p, e)
       if (hit) {
         s.face = hit.face
@@ -197,7 +213,7 @@ export function pointer(
   document.addEventListener('pointerup', end)
   document.addEventListener('pointercancel', end)
   scene.addEventListener('dblclick', (e) => {
-    if (s.mode === 'paint' || a.gizmo.controls.dragging) return
+    if (s.mode === 'paint' || editingCamera() || a.gizmo.controls.dragging) return
     const hit = hitTest(a.stage, a.p, e)
     if (hit) {
       s.face = hit.face
@@ -205,6 +221,9 @@ export function pointer(
     }
   })
   scene.addEventListener('contextmenu', (e) => e.preventDefault())
+  scene.addEventListener('auxclick', (e) => {
+    if (e.button === 1) e.preventDefault()
+  })
   scene.addEventListener(
     'wheel',
     (e) => {
@@ -212,11 +231,12 @@ export function pointer(
       if (a.busy || a.exporting || drag) return
       if (!wheelTimer) a.begin()
       clearTimeout(wheelTimer)
-      const c = a.p.camera
-      c.zoom = clamp(Math.round(c.zoom * Math.exp(-Math.sign(e.deltaY) * 0.074)), 20, 300)
-      a.updateCameraFields()
-      a.invalidate()
-      wheelTimer = window.setTimeout(finishWheel, 210)
+      if (
+        adjustCamera((c) => {
+          c.zoom = clamp(Math.round(c.zoom * Math.exp(-Math.sign(e.deltaY) * 0.074)), 20, 300)
+        })
+      )
+        wheelTimer = window.setTimeout(finishWheel, 210)
     },
     { passive: false },
   )

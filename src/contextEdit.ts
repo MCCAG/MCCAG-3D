@@ -1,8 +1,9 @@
 import type { Studio } from './studio.ts'
-import type { Part, Key } from './project.ts'
+import type { Part, Key, CameraKey } from './project.ts'
 import { clamp, round, transform } from './project.ts'
 import { keyframe, keyTimes, locked, samplePart } from './actions.ts'
-import { session as s } from './session.ts'
+import { findCameraKey, putCameraKey, sampleCamera } from './cameraMotion.ts'
+import { editingCamera, session as s } from './session.ts'
 import { command } from './commands.ts'
 import { action, more } from './quickMenu.ts'
 import type { List } from './quickMenu.ts'
@@ -91,15 +92,60 @@ let copiedKey: Omit<Key, 'time'> | undefined
 export function timelineTime(a: Studio, target: HTMLElement, x: number) {
   const exact = target.closest<HTMLElement>('.marker')?.dataset.act?.split(':')[1]
   if (exact) return +exact
-  const r = document.querySelector('.frames')!.getBoundingClientRect()
+  const r = (target.closest('.frames') || document.querySelector('.frames'))!.getBoundingClientRect()
+  const track = target.closest<HTMLElement>('[data-track]')?.dataset.track || s.track
+  const times = track === 'camera' ? a.cameraTrack.keys.map((k) => k.time) : keyTimes(a.clip)
   const time = clamp((x - r.left) / Math.max(1, r.width), 0, 1) * a.clip.duration
-  const near = keyTimes(a.clip).filter((t) => (Math.abs(time - t) * r.width) / a.clip.duration <= 7)
+  const near = times.filter((t) => (Math.abs(time - t) * r.width) / a.clip.duration <= 7)
   return near.sort((u, v) => Math.abs(u - time) - Math.abs(v - time))[0] ?? round(time)
 }
 
+let copiedCamera: Omit<CameraKey, 'time'> | undefined
+export function cameraItems(a: Studio): List {
+  const time = s.time,
+    track = a.cameraTrack
+  const current = findCameraKey(track, time)
+  const run = (key: string) => () => command(a, key)
+  const copy = () => {
+    copiedCamera = { ...sampleCamera(track, time), ease: current?.ease ?? 'smooth' }
+    notify(current ? '已复制镜头帧' : '已复制当前镜头')
+  }
+  const paste = () => {
+    const camera = copiedCamera
+    if (camera) return a.commit(() => putCameraKey(track, time, camera, camera.ease))
+  }
+  return [
+    action(current ? '更新镜头帧' : '插入镜头帧', 'Diamond', run('key'), 'K'),
+    action('复制镜头帧', 'Copy', copy),
+    { ...action('粘贴镜头帧', 'File', paste), disabled: !copiedCamera },
+    current &&
+      more(
+        '过渡方式',
+        'WandSparkles',
+        (['smooth', 'linear', 'step'] as const).map((ease, i) => ({
+          label: ['平滑', '线性', '跳变'][i],
+          active: current.ease === ease,
+          run: run('ease:' + ease),
+        })),
+      ),
+    current && { ...action('删除镜头帧', 'Trash2', run('deleteKey'), 'Del'), danger: true },
+    track.keys.length === 0 &&
+      more('运镜预设', 'WandSparkles', [
+        action('推近', 'Search', run('motion:push')),
+        action('环绕', 'Rotate3D', run('motion:orbit')),
+        action('转一圈', 'RotateCw', run('motion:spin')),
+      ]),
+    'line',
+    action('上一镜头帧', 'SkipBack', run('prevKey'), '←'),
+    action('下一镜头帧', 'SkipForward', run('nextKey'), '→'),
+    action('切到部件动画', 'Boxes', run('track:parts')),
+    action('定格拍摄', 'Camera', run('freeze')),
+    action('预览动画', 'Play', run('play'), '空格'),
+  ]
+}
 export function animationItems(a: Studio, target: Part | undefined, time: number): List {
   const select = () => {
-    if (target && target.id !== s.selected) a.select(target.id)
+    if (target && (target.id !== s.selected || editingCamera())) a.select(target.id)
     if (Math.abs(time - s.time) > 0.0001) {
       a.seek(time)
       a.props(true)
@@ -145,7 +191,8 @@ export function animationItems(a: Studio, target: Part | undefined, time: number
     'line',
     action('上一关键帧', 'SkipBack', run('prevKey'), '←'),
     action('下一关键帧', 'SkipForward', run('nextKey'), '→'),
-    action('定格拍摄', 'Camera', run('mode:photo')),
+    action('切到镜头动画', 'Camera', run('track:camera')),
+    action('定格拍摄', 'Camera', run('freeze')),
     action('预览动画', 'Play', run('play'), '空格'),
   ]
 }

@@ -159,7 +159,7 @@ export function evaluate(keys: Key[], time: number): Transform {
 }
 export function keyframe(clip: Clip, id: string, time: number, t: Transform, ease?: Key['ease']) {
   const list = (clip.tracks[id] ??= [])
-  time = round(clamp(time, 0, clip.duration))
+  time = clamp(round(time), 0, clip.duration)
   const old = list.find((k) => Math.abs(k.time - time) < 0.0005)
   const key = { time, ...transform(t), ease: ease || old?.ease || ('smooth' as const) }
   if (old) Object.assign(old, key)

@@ -86,16 +86,28 @@ export interface Clip {
   name: string
   duration: number
   tracks: Record<string, Key[]>
+  camera?: CameraTrack
+  output?: OutputSettings
 }
 export interface Framing {
   center: V3
   span: number
   floor: number
 }
-export interface Shot {
-  name: string
+export interface CameraView {
   camera: CameraState
   framing: Framing
+}
+export interface Shot extends CameraView {
+  name: string
+}
+export interface CameraKey extends CameraView {
+  time: number
+  ease: Key['ease']
+}
+export interface CameraTrack {
+  base: CameraView
+  keys: CameraKey[]
 }
 export const exportSizes = {
   png: [256, 512, 1024, 1536, 2048, 3072, 4096],

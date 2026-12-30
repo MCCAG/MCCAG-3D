@@ -138,9 +138,13 @@ function keyControls(p: Project) {
      : ''
  }
  <p class="dim">移动时间线后调整部件，会自动在当前位置记录姿势。</p>
- </section><section>${title('动画片段', ib('removeClip', 'Trash2', '删除动画片段'))}
+ </section>${clipControls(p)}`
+}
+export function clipControls(p: Project) {
+  const clip = p.clips[s.activeClip]
+  return `<section>${title('动画片段', ib('removeClip', 'Trash2', '删除动画片段'))}
  <label class="stack">名称<input class="text-field" maxlength="70" value="${esc(clip.name)}" data-field="clipName"></label>${range('duration', '时长', clip.duration, 0.1, Math.max(15, clip.duration), '秒', 0.1)}
- ${toggle('loop', '循环播放', s.loop)}${button('wave', '生成挥手动画', 'WandSparkles', 'secondary full space-top')}</section>`
+ ${toggle('loop', '循环播放', s.loop)}${p.parts.some((n) => n.role === 'ra') && s.track === 'parts' ? button('wave', '生成挥手动画', 'WandSparkles', 'secondary full space-top') : ''}</section>`
 }
 export function timeline(p: Project) {
   const clip = p.clips[s.activeClip]
@@ -153,18 +157,35 @@ export function timeline(p: Project) {
   const marks = keys
     .map((t) => {
       const active = clip.tracks[s.selected]?.some((k) => k.time === t)
-      return `<button class="marker ${active ? 'active' : ''}" data-act="time:${t}" style="left:${(100 * t) / clip.duration}%" title="${t} 秒" aria-label="跳到 ${t} 秒"></button>`
+      return `<button class="marker ${active ? 'active' : ''}" data-act="time:${t}" style="left:${(100 * t) / clip.duration}%" title="${t} 秒${active ? '，拖动调整时间' : ''}" aria-label="跳到 ${t} 秒"></button>`
     })
     .join('')
+  const cameraMarks = (clip.camera?.keys ?? [])
+    .map(
+      ({ time: t }) =>
+        `<button class="marker camera-marker" data-act="cameraTime:${t}" style="left:${(100 * t) / clip.duration}%" title="镜头 · ${t} 秒，拖动调整时间" aria-label="跳到镜头 ${t} 秒"></button>`,
+    )
+    .join('')
+  const lane = (camera: boolean) => {
+    const track = camera ? 'camera' : 'parts',
+      label = camera ? '镜头' : '部件',
+      field = camera ? 'cameraTime' : 'time'
+    return `<div class="lane ${s.track === track ? 'current' : ''}" data-track="${track}">
+      ${button('track:' + track, label, camera ? 'Camera' : 'Boxes', 'lane-label', '编辑' + label + '动画')}
+      <div class="frames">${camera ? cameraMarks : marks}
+        <input aria-label="${camera ? '镜头进度' : '播放进度'}" type="range" min="0" max="${clip.duration}" step=".001" id="${field}" data-field="${field}" value="${s.time}">
+      </div>
+    </div>`
+  }
   const ruler = Array.from(
     { length: 6 },
     (_, i) => `<span>${round((clip.duration * i) / 5)}s</span>`,
   ).join('')
   return `<div class="row playback"><div class="inline"><select aria-label="切换动作" data-field="clip">${opts}</select>${ib('addClip', 'Plus', '添加动画片段')}</div>
  <div class="inline">${ib('prevKey', 'SkipBack', '上一帧')}${ib('play', s.playing ? 'Pause' : 'Play', s.playing ? '暂停' : '播放  空格', 'primary')}${ib('nextKey', 'SkipForward', '下一帧')}</div>
- <div class="inline"><b id="timecode">${s.time.toFixed(2)}s</b>${ib('key', 'Diamond', '记录关键帧  K', 'pale')}</div></div>
- <div class="timeline"><div class="row ruler">${ruler}</div><div class="frames">${marks}<i id="needle" style="left:${(s.time / clip.duration) * 100}%"></i></div>
- <input aria-label="播放进度" type="range" min="0" max="${clip.duration}" step=".01" id="time" data-field="time" value="${s.time}"></div>`
+ <div class="inline"><button id="timecode" title="输入时间定位" aria-label="输入时间定位">${s.time.toFixed(2)}s</button>${ib('key', 'Diamond', (s.track === 'camera' ? '记录镜头帧' : '记录部件帧') + '  K', 'pale')}${ib('freeze', 'Camera', '用当前姿势定格拍摄')}</div></div>
+ <div class="timeline"><div class="row ruler">${ruler}</div>
+ <div class="lanes">${lane(false)}${lane(true)}<i id="needle" style="left:${(s.time / clip.duration) * 100}%"></i></div></div>`
 }
 export function paintPanel(p: Project) {
   const active = p.textures.find((t) => t.id === s.texture)
@@ -185,7 +206,7 @@ export function paintPanel(p: Project) {
  ${range('radius', '笔刷大小', s.radius, 1, 16, 'px')}${toggle('mirror', '左右镜像绘制', s.mirror)}
  </section><section>${title('纹理画布', ib('saveTexture', 'Download', '导出所选 PNG 贴图'))}
  ${active ? `<select class="full" aria-label="选择贴图" data-field="tex">${options}</select><div class="atlas checker"><canvas id="textureCanvas" width="512" height="512"></canvas></div><div class="row">${button('replaceTexture', '替换贴图', 'ImagePlus', 'small')}${button('uvGrid', s.uvGrid ? '隐藏网格' : '显示网格', 'Grid3X3', 'small')}</div>` : '<p class="dim">在方块上绘制会自动创建贴图。</p>'}
- </section><section>${title('绘制提示')}<p class="dim">直接在模型或纹理上画。按住 Alt 取色，按住空格拖动旋转。蓝框是当前面的 UV 范围。</p></section></div>`
+ </section><section>${title('绘制提示')}<p class="dim">直接在模型或纹理上画。按住 Alt 取色，按住中键或空格拖动旋转，右键拖动平移。蓝框是当前面的 UV 范围。</p></section></div>`
 }
 export function paintBar() {
   return `<div class="paintbar">${title('绘制工具', '', 'Palette')}<div class="inline">${button('tool:pen', '画笔', 'Pencil', s.tool === 'pen' ? 'on' : '')}${button('tool:rubber', '橡皮', 'Eraser', s.tool === 'rubber' ? 'on' : '')}${button('tool:fill', '填充', 'PaintBucket', s.tool === 'fill' ? 'on' : '')}${button('tool:pick', '取色', 'Pipette', s.tool === 'pick' ? 'on' : '')}</div></div>`

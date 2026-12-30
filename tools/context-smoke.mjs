@@ -179,7 +179,7 @@ try {
   await visible('复制关键帧')
   await capture('animation')
   await choose('复制关键帧')
-  const track = await $('.frames').boundingBox()
+  const track = await $('[data-track="parts"] .frames').boundingBox()
   await page.mouse.click(track.x + track.width / 3, track.y + 14, { button: 'right' })
   await choose('粘贴关键帧')
   const result = await save('粘贴关键帧')

@@ -73,18 +73,20 @@ export function checkProject(value: unknown): Project {
   // Original 0.1 projects and local drafts predate the file header.
   if (!meta && p.identity === undefined) p.identity = newIdentity()
   check(validIdentity(p.identity), '工程来源')
-  const out = p.output
-  if (out !== undefined)
-    check(
-      out &&
-        typeof out.format === 'string' &&
-        Object.hasOwn(exportSizes, out.format) &&
-        exportSizes[out.format].includes(out.size) &&
-        frameRates.includes(out.fps) &&
-        typeof out.stand === 'boolean' &&
-        typeof out.alpha === 'boolean',
-      '出图设置',
-    )
+  const checkOutput = (out: Project['output']) => {
+    if (out !== undefined)
+      check(
+        out &&
+          typeof out.format === 'string' &&
+          Object.hasOwn(exportSizes, out.format) &&
+          exportSizes[out.format].includes(out.size) &&
+          frameRates.includes(out.fps) &&
+          typeof out.stand === 'boolean' &&
+          typeof out.alpha === 'boolean',
+        '出图设置',
+      )
+  }
+  checkOutput(p.output)
   check(
     label(p.pose) &&
       typeof p.slim === 'boolean' &&
@@ -208,6 +210,33 @@ export function checkProject(value: unknown): Project {
       '动画片段',
     )
     clipIds.add(clip.id)
+    checkOutput(clip.output)
+    if (clip.camera !== undefined) {
+      const track = clip.camera
+      check(
+        track &&
+          track.base &&
+          validCamera(track.base.camera) &&
+          validFrame(track.base.framing) &&
+          Array.isArray(track.keys) &&
+          track.keys.length <= 4000,
+        '镜头轨道',
+      )
+      let previous = -1
+      for (const k of track.keys) {
+        check(
+          k &&
+            num(k.time, 0, clip.duration) &&
+            k.time > previous &&
+            ['step', 'linear', 'smooth'].includes(k.ease) &&
+            validCamera(k.camera) &&
+            k.camera.frame === track.base.camera.frame &&
+            validFrame(k.framing),
+          '镜头关键帧',
+        )
+        previous = k.time
+      }
+    }
     for (const [key, track] of Object.entries(clip.tracks)) {
       check(parents.has(key) && Array.isArray(track) && track.length <= 4000, '动画轨道')
       let prev = -1

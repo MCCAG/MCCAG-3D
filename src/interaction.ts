@@ -6,7 +6,7 @@ import { lensPoint } from './stage.ts'
 import type { Stage } from './stage.ts'
 import { rad } from './mesh.ts'
 import { find, locked } from './actions.ts'
-import { session as s } from './session.ts'
+import { editingCamera, session as s } from './session.ts'
 
 export interface Hit {
   n: Part
@@ -25,7 +25,7 @@ export function hitTest(
   const pt = lensPoint(
     ((e.clientX - r.left) / r.width) * 2 - 1,
     1 - ((e.clientY - r.top) / r.height) * 2,
-    s.mode === 'photo' ? p.camera.lens / 100 : 0,
+    stage.currentLens / 100,
   )
   const ray = new T.Raycaster()
   ray.setFromCamera(new T.Vector2(pt.x, pt.y), stage.cam)
@@ -94,7 +94,7 @@ export class Gizmo {
     const selected = find(p, s.selected)
     const obj = stage.model.nodes.get(s.selected)
     this.outlines.clear()
-    const edit = s.mode === 'model' || (s.mode === 'animate' && !s.playing)
+    const edit = s.mode === 'model' || (s.mode === 'animate' && !s.playing && !editingCamera())
     let visible = !!obj
     for (let a: T.Object3D | null | undefined = obj; a; a = a.parent) if (!a.visible) visible = false
     this.group.visible = edit && visible

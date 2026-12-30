@@ -3,7 +3,8 @@ import { command } from './commands.ts'
 import { importUserFiles, listenFiles } from './files.ts'
 import { mapping } from './uv.ts'
 import { pointer } from './pointer.ts'
-import { session as s } from './session.ts'
+import { timelineInput } from './timelineInput.ts'
+import { editingCamera, session as s } from './session.ts'
 import { $, notify } from './ui.ts'
 import { setField } from './fields.ts'
 import { cancelOutput } from './output.ts'
@@ -98,7 +99,7 @@ async function main() {
     const modes: Record<string, Record<string, string>> = {
       model: { ...modify, p: 'tool:pivot', n: 'newCube', delete: 'remove' },
       animate: {
-        ...modify,
+        ...(editingCamera() ? {} : modify),
         k: 'key',
         ' ': 'play',
         delete: 'deleteKey',
@@ -111,7 +112,7 @@ async function main() {
     const meta: Record<string, string> = {
       z: e.shiftKey ? 'redo' : 'undo',
       y: 'redo',
-      d: 'duplicate',
+      ...(editingCamera() ? {} : { d: 'duplicate' }),
       s: 'save',
       o: 'open',
     }
@@ -134,6 +135,7 @@ async function main() {
   })
   listenFiles(a)
   mapping(a)
+  timelineInput(a)
   const context = installContext(a)
   pointer(a, (files) => importUserFiles(a, files), context)
   a.stage.canvas.addEventListener('webglcontextrestored', () => {

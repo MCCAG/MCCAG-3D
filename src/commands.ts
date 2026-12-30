@@ -1,11 +1,12 @@
 import { groupParts, selectionRoots, ungroup } from './grouping.ts'
 import { fitSpan } from './stage.ts'
 import { Box3, Vector3 } from 'three'
-import { session as s } from './session.ts'
+import { findCameraKey, presetMotion, putCameraKey, removeCameraKey, setFrame } from './cameraMotion.ts'
+import { editingCamera, session as s } from './session.ts'
 import type { Mode, Tool } from './session.ts'
 import { $, button, showDialog } from './ui.ts'
-import { camera, world, emptyClip, pose } from './project.ts'
-import type { Side, World, Key } from './project.ts'
+import { camera, world, emptyClip, pose, round } from './project.ts'
+import type { Side, World, Key, CameraState } from './project.ts'
 import { makePart, duplicate, removeNode, find, locked, waveClip, keyTimes } from './actions.ts'
 import { Studio, defaultSkin } from './studio.ts'
 import { lenses, palettes, tools } from './view.ts'
@@ -31,8 +32,7 @@ const lights = [
   [123, 49, -65, 36, '#a4c9ff'],
   [0, 152, 0, 60, '#ffffff'],
 ] as const
-function focus(a: Studio, part = false) {
-  const c = a.p.camera
+function focus(a: Studio, c: CameraState, part = false) {
   const obj = part ? a.stage.model.nodes.get(s.selected) : undefined
   if (obj) {
     const box = new Box3().setFromObject(obj, true)
@@ -46,9 +46,8 @@ function focus(a: Studio, part = false) {
   c.y = 0
   c.zoom = 100
 }
-function compose(a: Studio, type: string) {
-  const stage = a.stage,
-    c = a.p.camera
+function compose(a: Studio, c: CameraState, type: string) {
+  const stage = a.stage
   a.syncModel()
   stage.fit()
   c.zoom = 100
@@ -72,7 +71,13 @@ function compose(a: Studio, type: string) {
 function mode(mode: Mode) {
   s.mode = mode
   s.tool =
-    mode === 'photo' ? 'orbit' : mode === 'paint' ? 'pen' : mode === 'animate' ? 'rotate' : 'select'
+    mode === 'photo' || editingCamera()
+      ? 'orbit'
+      : mode === 'paint'
+        ? 'pen'
+        : mode === 'animate'
+          ? 'rotate'
+          : 'select'
   s.tab = 'camera'
 }
 export async function command(a: Studio, key: string, anchor?: HTMLElement) {
@@ -82,7 +87,6 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
   }
   if (a.busy) return
   const p = a.p,
-    c = p.camera,
     w = p.world,
     modal = $<HTMLDialogElement>('modal')
   const [action, ...argv] = key.split(':'),
@@ -194,11 +198,29 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
       } catch {}
       break
     case 'mode':
-      if (s.mode === 'animate' && v === 'photo' && Object.keys(a.clip.tracks).length) {
-        p.still = { id: a.clip.id, time: s.time }
-        a.persist()
-      } else if (v !== 'photo') delete p.still
+      a.freeView = undefined
       mode(v as Mode)
+      a.persist()
+      break
+    case 'track':
+      if (s.mode === 'animate') a.switchTrack(v === 'camera' ? 'camera' : 'parts')
+      return
+    case 'returnCamera':
+      a.freeView = undefined
+      break
+    case 'motion':
+      if (!editingCamera()) return
+      await a.commit(() => {
+        presetMotion(a.cameraTrack, a.clip.duration, v)
+        s.time = 0
+      })
+      return
+    case 'freeze':
+      if (s.mode !== 'animate') return
+      p.still = { id: a.clip.id, time: s.time }
+      a.freeView = undefined
+      mode('photo')
+      a.persist()
       break
     case 'tab':
       s.tab = v
@@ -212,12 +234,12 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
       break
     case 'focus':
       document.body.classList.toggle('focus')
-      tools(p)
+      tools(p, a.viewport.camera, !!a.freeView)
       a.invalidate()
       return
     case 'fit':
     case 'isolate':
-      await a.commit(() => focus(a, action === 'isolate'))
+      await a.commit(() => a.changeCamera((c) => focus(a, c, action === 'isolate')))
       return
     case 'unfreeze':
       delete p.still
@@ -233,24 +255,26 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
     case 'axis': {
       const index = action === 'axis' ? [1, 4, 0][i] : i
       const [, yaw, pitch] = viewAngles[index]
-      await a.commit(() => {
-        c.yaw = yaw
-        c.pitch = pitch
-        c.roll = 0
-        if (index === 6) {
-          c.kind = 'ortho'
-          c.lens = 0
-        }
-        if (index === 7) {
-          Object.assign(c, camera())
-          a.stage.fit()
-        }
-      })
+      await a.commit(() =>
+        a.changeCamera((c) => {
+          c.yaw = yaw
+          c.pitch = pitch
+          c.roll = 0
+          if (index === 6) {
+            c.kind = 'ortho'
+            c.lens = 0
+          }
+          if (index === 7) {
+            Object.assign(c, camera())
+            a.stage.fit()
+          }
+        }),
+      )
       return
     }
     case 'lens': {
       const { kind, lens, fov } = lenses[i]
-      await a.commit(() => Object.assign(c, { kind, lens, fov }))
+      await a.commit(() => a.changeCamera((c) => Object.assign(c, { kind, lens, fov })))
       return
     }
     case 'saveShot': {
@@ -278,13 +302,12 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
     case 'shot': {
       const shot = p.shots?.[i]
       if (!shot) return
-      await a.commit(() => {
-        p.camera = { ...shot.camera }
-        const { center, span, floor } = shot.framing
-        a.stage.center.set(...center)
-        a.stage.span = span
-        a.stage.baseY = floor
-      })
+      await a.commit(() =>
+        a.changeCamera((c) => {
+          Object.assign(c, shot.camera)
+          a.stage.useFraming(shot.framing)
+        }),
+      )
       return
     }
     case 'removeShot':
@@ -293,17 +316,25 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
       })
       return
     case 'compose':
-      await a.commit(() => compose(a, v))
+      await a.commit(() => a.changeCamera((c) => compose(a, c, v)))
       return
     case 'frame':
-      await a.commit(() => (c.frame = v))
+      await a.commit(() => {
+        if (s.mode === 'animate') {
+          setFrame(a.cameraTrack, v)
+          if (a.freeView) a.freeView.camera.frame = v
+        } else p.camera.frame = v
+      })
       return
     case 'resetTab':
       await a.commit(() => {
         const defaults = world()
-        if (s.tab === 'camera') {
-          Object.assign(c, camera())
-          a.stage.fit()
+        if (s.tab === 'camera' || editingCamera()) {
+          a.changeCamera((c) => {
+            Object.assign(c, camera())
+            a.stage.fit()
+          })
+          return
         }
         if (s.tab === 'light') {
           const { intensity, ambient, azimuth, altitude, lightColor, shadow } = defaults
@@ -488,6 +519,19 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
     case 'key':
     case 'deleteKey':
     case 'ease': {
+      if (editingCamera()) {
+        await a.commit(() => {
+          const track = a.cameraTrack
+          if (action === 'key') putCameraKey(track, s.time, a.outputView())
+          else if (action === 'deleteKey') removeCameraKey(track, s.time)
+          else {
+            const key = findCameraKey(track, s.time)
+            if (!key) throw Error('请先选中一个镜头帧')
+            key.ease = v as Key['ease']
+          }
+        })
+        return
+      }
       await a.commit(() => {
         const n = a.editable
         if (action === 'key') a.record(n, a.active!)
@@ -503,18 +547,20 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
       })
       return
     }
-    case 'time':
+    case 'cameraTime':
+    case 'time': {
+      const track = action === 'cameraTime' ? 'camera' : 'parts'
+      a.jump(i, track)
+      return
+    }
     case 'prevKey':
     case 'nextKey': {
-      const times = keyTimes(a.clip)
+      const times = editingCamera() ? a.cameraTrack.keys.map((k) => k.time) : keyTimes(a.clip)
       const t =
-        action === 'time'
-          ? i
-          : action === 'prevKey'
-            ? (times.reverse().find((t) => t < s.time) ?? 0)
-            : (times.find((t) => t > s.time) ?? a.clip.duration)
-      a.seek(t)
-      a.props(true)
+        action === 'prevKey'
+          ? (times.reverse().find((t) => t < s.time - 0.0005) ?? 0)
+          : (times.find((t) => t > s.time + 0.0005) ?? a.clip.duration)
+      a.jump(t)
       return
     }
     case 'addClip':
@@ -522,20 +568,38 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
     case 'removeClip':
       await a.commit(() => {
         if (action === 'removeClip') {
+          if (p.still?.id === a.clip.id) delete p.still
           p.clips.splice(s.activeClip, 1)
           if (!p.clips.length) p.clips.push(emptyClip())
           s.activeClip = Math.min(s.activeClip, p.clips.length - 1)
         } else {
-          if (p.clips.length >= 128) throw Error('最多支持 128 个动画片段')
           const wave = action === 'wave'
           const clip = wave ? waveClip(p) : emptyClip('动作 ' + (p.clips.length + 1))
-          if (wave && Object.keys(a.clip.tracks).length === 0) p.clips[s.activeClip] = clip
-          else {
+          if (wave && Object.keys(a.clip.tracks).length === 0) {
+            // Keep the existing camera, timing, output settings and shot reference.
+            if (a.clip.camera?.keys.length) {
+              for (const keys of Object.values(clip.tracks)) {
+                for (const key of keys)
+                  key.time = Math.min(
+                    a.clip.duration,
+                    round((key.time / clip.duration) * a.clip.duration),
+                  )
+              }
+            } else a.clip.duration = clip.duration
+            a.clip.tracks = clip.tracks
+            if (/^动作 \d+$/.test(a.clip.name)) a.clip.name = clip.name
+          } else {
+            if (p.clips.length >= 128) throw Error('最多支持 128 个动画片段')
             s.activeClip = p.clips.length
             p.clips.push(clip)
           }
-          if (wave) s.selected = 'ra'
+          if (wave) {
+            s.selected = p.parts.find((n) => n.role === 'ra')!.id
+            s.track = 'parts'
+            s.tool = 'rotate'
+          }
         }
+        a.freeView = undefined
         s.time = 0
       })
       return

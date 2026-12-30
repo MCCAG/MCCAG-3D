@@ -49,11 +49,16 @@ def site() -> None:
 
 
 def examples() -> None:
-    names = ["星翼晴空-四面展示.png", "星翼晴空-半身.png", "星翼晴空-鱼眼.png", "星翼晴空-挥手.gif"]
+    names = ["星翼晴空-四面展示.png", "星翼晴空-半身.png", "星翼晴空-鱼眼.png", "星翼晴空-挥手.gif", "星翼晴空-运镜.gif"]
     project = RELEASE / "星翼晴空.mccag3d"
+    animation = RELEASE / "星翼运镜.mccag3d"
     model = RELEASE / "星翼王冠.mcmodel"
     scene = json.loads(project.read_text(encoding="utf8"))
     accessory = json.loads(model.read_text(encoding="utf8"))
+    moving = json.loads(animation.read_text(encoding="utf8"))
+    assert moving["format"] == "mccag3d" and moving["generator"] == scene["generator"]
+    assert moving["workspace"]["mode"] == "animate" and moving["workspace"]["track"] == "camera"
+    assert len(moving["clips"][0]["camera"]["keys"]) == 3 and moving["clips"][0]["tracks"]
     assert len(scene["shots"]) == 3
     assert scene["format"] == "mccag3d" and accessory["format"] == "mcmodel"
     assert scene["identity"]["projectId"] == accessory["identity"]["sourceProjectId"]
@@ -64,6 +69,7 @@ def examples() -> None:
         "星翼王冠.mcmodel": model,
         "使用说明.txt": ROOT / "docs" / "quickstart.txt",
         "星翼晴空.mccag3d": project,
+        "星翼运镜.mccag3d": animation,
         "星翼王冠.bbmodel": RELEASE / "星翼王冠.bbmodel",
     }
     items.update({"成图/" + n: RELEASE / n for n in names})

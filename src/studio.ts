@@ -1,10 +1,13 @@
 import { find, keyframe, locked, pivot, samplePart } from './actions.ts'
 import { Stage } from './stage.ts'
 import { example, round, clamp } from './project.ts'
-import type { Project, Transform, Part } from './project.ts'
-import { captureWorkspace, restoreWorkspace, session as s } from './session.ts'
+import type { Project, Transform, Part, CameraView, CameraState } from './project.ts'
+import { captureWorkspace, restoreWorkspace, session as s, editingCamera } from './session.ts'
+import type { Track } from './session.ts'
+import { copyView, ensureCamera, putCameraKey, sampleCamera } from './cameraMotion.ts'
+import { animationPanel } from './cameraPanel.ts'
 import { History, checkProject, getDraft, putDraft, readProject } from './storage.ts'
-import { $, notify, button, esc } from './ui.ts'
+import { $, notify, button, esc, ib } from './ui.ts'
 import { header, left, tools, axis, photoPanel, film, thumbnails } from './view.ts'
 import { modelPanel, paintPanel, paintBar, selection, timeline, updateVectors } from './panels.ts'
 import { Gizmo } from './interaction.ts'
@@ -47,6 +50,74 @@ export class Studio {
   }
   get clip() {
     return this.p.clips[s.activeClip]
+  }
+  // Editing a joint can temporarily orbit away from a keyed shot. This view is
+  // never baked into playback, an export or the photography workspace.
+  freeView?: CameraView
+  get cameraTrack() {
+    return this.clip.camera ?? ensureCamera(this.clip, this.p.camera, this.stage.framing())
+  }
+  outputView(time = s.time): CameraView {
+    return s.mode === 'animate'
+      ? sampleCamera(this.cameraTrack, time)
+      : { camera: this.p.camera, framing: this.stage.framing() }
+  }
+  get lightAnchor() {
+    return s.mode === 'animate' ? this.cameraTrack.base.framing : undefined
+  }
+  get viewport(): CameraView {
+    if (s.mode === 'animate' && !editingCamera() && !s.playing && this.freeView) return this.freeView
+    return this.outputView()
+  }
+  changeCamera(fn: (camera: CameraState) => void) {
+    if (s.mode !== 'animate') {
+      fn(this.p.camera)
+      return
+    }
+    const track = this.cameraTrack
+    const view = copyView(this.viewport)
+    const original = this.stage.framing()
+    // Fit and composition commands work in stage coordinates. Temporarily use
+    // the clip's framing while keeping the still camera and scene lights fixed.
+    try {
+      this.stage.useFraming(view.framing)
+      fn(view.camera)
+      view.framing = this.stage.framing()
+    } finally {
+      this.stage.useFraming(original)
+    }
+    view.camera.frame = track.base.camera.frame
+    if (editingCamera()) putCameraKey(track, s.time, view)
+    else if (track.keys.length) this.freeView = view
+    else track.base = view
+  }
+  jump(time: number, track: Track = s.track) {
+    this.stop()
+    this.seek(time)
+    if (s.track !== track) this.switchTrack(track)
+    else {
+      this.props(true)
+      tools(this.p, this.viewport.camera)
+      this.persist()
+    }
+  }
+  switchTrack(track: Track) {
+    this.stop()
+    this.freeView = undefined
+    s.track = track
+    s.tool = track === 'camera' ? 'orbit' : 'rotate'
+    this.layout()
+    this.persist()
+  }
+  finishCamera() {
+    this.finish()
+    if (s.mode === 'animate') {
+      if (editingCamera()) this.props(true)
+      $('bottom').innerHTML = timeline(this.p)
+      tools(this.p, this.viewport.camera, !!this.freeView)
+      this.gizmo.configure(this.p)
+      this.invalidate()
+    }
   }
   get current() {
     return find(this.p, s.selected)
@@ -101,6 +172,8 @@ export class Studio {
     if (draft && this.p === draft) notify('已恢复本地草稿 · ' + this.p.name)
   }
   resetSelection() {
+    this.freeView = undefined
+    s.track = 'parts'
     s.extra.clear()
     s.selected = this.p.parts.find((n) => !n.parent)?.id || ''
     s.texture = this.p.textures[0]?.id || ''
@@ -118,15 +191,16 @@ export class Studio {
     const before = this.history.before
     const w = this.p.world
     if (
-      this.p.output &&
       before &&
       before.identity.projectId === this.p.identity.projectId &&
       (w.sky !== before.world.sky ||
         w.top !== before.world.top ||
         w.bottom !== before.world.bottom ||
         w.background !== before.world.background)
-    )
-      this.p.output.alpha = w.sky === 'clear'
+    ) {
+      if (this.p.output) this.p.output.alpha = w.sky === 'clear'
+      for (const clip of this.p.clips) if (clip.output) clip.output.alpha = w.sky === 'clear'
+    }
     if (!this.history.commit(this.p)) return false
     this.persist()
     header(this.p, !!this.history.undo.length, !!this.history.redo.length)
@@ -206,6 +280,7 @@ export class Studio {
   }
   async undo(back = true) {
     this.stop()
+    this.freeView = undefined
     const next = this.history.travel(this.p, back)
     if (!next) return
     this.p = next
@@ -238,8 +313,8 @@ export class Studio {
     this.syncModel()
     header(this.p, !!this.history.undo.length, !!this.history.redo.length)
     left(this.p)
-    tools(this.p)
-    this.props()
+    tools(this.p, this.viewport.camera, !!this.freeView)
+    this.props(editingCamera() && !!$('properties').querySelector('[data-act="track:camera"].on'))
     if (s.mode === 'model' || s.mode === 'photo') {
       this.gizmo.group.visible = false
       thumbnails(this.p, this.stage)
@@ -262,9 +337,11 @@ export class Studio {
     $('properties').innerHTML =
       s.mode === 'photo'
         ? photoPanel(this.p)
-        : s.mode === 'paint'
-          ? paintPanel(this.p)
-          : modelPanel(this.p)
+        : s.mode === 'animate'
+          ? animationPanel(this.p, this.outputView())
+          : s.mode === 'paint'
+            ? paintPanel(this.p)
+            : modelPanel(this.p)
     const target = $('properties').querySelector('.propScroll')
     if (keep && target) target.scrollTop = scroll
     if (s.mode === 'paint') drawAtlas(this.p, this.stage)
@@ -284,8 +361,10 @@ export class Studio {
     let w = viewport.clientWidth,
       h = viewport.clientHeight
     if (!w || !h) return
-    const camera = this.p.camera
-    if (camera.frame !== '自由' && s.mode === 'photo') {
+    const view = this.viewport
+    const camera = view.camera
+    const animate = s.mode === 'animate'
+    if (camera.frame !== '自由' && (s.mode === 'photo' || animate)) {
       const [a, b] = camera.frame.split(':').map(Number)
       w = Math.min(w, (h * a) / b)
       h = (w * b) / a
@@ -294,21 +373,24 @@ export class Studio {
     frame.style.width = w + 'px'
     frame.style.height = h + 'px'
     const ratio = Math.min(window.devicePixelRatio || 1, 2, 2048 / Math.max(w, h))
-    const preview =
-      s.mode === 'photo'
+    const preview = animate
+      ? { ...this.p, camera: editingCamera() || s.playing ? camera : { ...camera, lens: 0 } }
+      : s.mode === 'photo'
         ? this.p
         : {
             ...this.p,
             camera: { ...camera, lens: 0, zoom: camera.zoom * (s.mode === 'paint' ? 0.94 : 0.87) },
           }
-    stage.lens(preview.camera, w, h)
+    const framing = animate ? view.framing : undefined
+    stage.lens(preview.camera, w, h, framing)
     this.gizmo.sync()
-    stage.draw(preview, w * ratio, h * ratio)
+    stage.draw(preview, w * ratio, h * ratio, true, stage.canvas, framing, this.lightAnchor)
     axis(stage)
   }
   updateCameraFields() {
-    for (const key of ['yaw', 'pitch', 'zoom', 'fov', 'lens', 'roll'] as const) {
-      const v = this.p.camera[key]
+    const current = this.viewport.camera
+    for (const key of ['yaw', 'pitch', 'zoom', 'fov', 'lens', 'roll', 'x', 'y'] as const) {
+      const v = current[key]
       for (const el of document.querySelectorAll<HTMLInputElement>(`input[data-field="c.${key}"]`)) {
         if (el !== document.activeElement || el.type !== 'number') el.value = String(round(v))
         el.style.setProperty(
@@ -321,6 +403,10 @@ export class Studio {
   select(id: string, fromLeft = false, extend = false) {
     const n = find(this.p, id)
     if (!n) return
+    if (editingCamera()) {
+      s.track = 'parts'
+      s.tool = 'rotate'
+    }
     if (extend && s.mode === 'model' && s.selected) {
       if (s.extra.has(id)) s.extra.delete(id)
       else if (id !== s.selected) s.extra.add(id)
@@ -376,23 +462,31 @@ export class Studio {
     keyframe(this.clip, n.id, s.time, t)
   }
   seek(time: number) {
-    s.time = round(clamp(time, 0, this.clip.duration))
+    const wasFree = !!this.freeView
+    this.freeView = undefined
+    s.time = clamp(round(time), 0, this.clip.duration)
+    if (wasFree) tools(this.p, this.viewport.camera)
     this.syncModel()
     this.invalidate()
     if ($('timecode')) {
       $('timecode').textContent = s.time.toFixed(2) + 's'
       $('needle').style.left = (s.time / this.clip.duration) * 100 + '%'
-      $<HTMLInputElement>('time').value = String(s.time)
+      for (const field of ['time', 'cameraTime']) $<HTMLInputElement>(field).value = String(s.time)
     }
-    if (!s.playing) updateVectors(this.active)
+    if (editingCamera()) this.updateCameraFields()
+    else if (!s.playing) updateVectors(this.active)
   }
-  stop() {
+  stop(keepSlider = false) {
     if (!s.playing) return
     s.playing = false
     cancelAnimationFrame(this.playHandle)
     if (s.mode === 'animate') {
       this.props(true)
-      $('bottom').innerHTML = timeline(this.p)
+      tools(this.p, this.viewport.camera)
+      if (keepSlider) {
+        const play = $('bottom').querySelector('[data-act="play"]')
+        if (play) play.outerHTML = ib('play', 'Play', '播放  空格', 'primary')
+      } else $('bottom').innerHTML = timeline(this.p)
       this.gizmo.configure(this.p)
       this.invalidate()
     }
@@ -402,6 +496,7 @@ export class Studio {
       this.stop()
       return
     }
+    this.freeView = undefined
     if (s.time >= this.clip.duration) s.time = 0
     const initial = performance.now() - s.time * 1000
     s.playing = true

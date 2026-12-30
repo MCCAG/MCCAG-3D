@@ -1,7 +1,7 @@
 import { Matrix4, Vector3 } from 'three'
 import { icon, esc, $, ib, button, range, toggle, segment, title, colorField } from './ui.ts'
 import type { Icon } from './ui.ts'
-import { session as s } from './session.ts'
+import { editingCamera, session as s } from './session.ts'
 import type { Mode, Tool } from './session.ts'
 import type { Part, Project } from './project.ts'
 import { presets, pose, camera } from './project.ts'
@@ -125,10 +125,11 @@ const photoTools: [Tool, Icon, string][] = [
   ['pan', 'Hand', '平移画面'],
   ['zoom', 'Search', '拖动缩放'],
 ]
-export function tools(p: Project) {
+export function tools(p: Project, viewCamera = p.camera, free = false) {
   const photo = s.mode === 'photo',
     painting = s.mode === 'paint'
-  const items = photo
+  const lensMode = photo || editingCamera()
+  const items = lensMode
     ? photoTools
     : painting
       ? paintTools
@@ -141,13 +142,30 @@ export function tools(p: Project) {
     ib('focus', 'Maximize', '专注模式  Tab', document.body.classList.contains('focus') ? 'on' : '')
   $('corner').innerHTML = button(
     'view',
-    p.camera.kind === 'ortho' ? '正交视图' : '透视视图',
+    viewCamera.kind === 'ortho' ? '正交视图' : '透视视图',
     'Box',
     'glass',
     '切换视角',
   ).replace('</button>', icon('ChevronDown', 13) + '</button>')
+  if (free && s.mode === 'animate')
+    $('corner').innerHTML += button(
+      'returnCamera',
+      '回到镜头',
+      'Camera',
+      'glass',
+      '退出部件编辑的临时视角',
+    )
+  const gesture = lensMode
+    ? s.tool === 'pan'
+      ? '左键平移'
+      : s.tool === 'zoom'
+        ? '左键缩放'
+        : '左键旋转'
+    : painting
+      ? '左键绘制'
+      : '点击选择'
   $('hints').innerHTML =
-    `<span>${icon('Mouse', 14)}${photo ? '左键旋转' : painting ? '左键绘制' : '点击选择'}</span><span>右键平移</span><span>滚轮缩放</span>`
+    `<span>${icon('Mouse', 14)}${gesture}</span>${painting ? '<span>中键旋转</span>' : ''}<span>右键平移</span><span>滚轮缩放</span>`
   if (photo && p.still)
     $('corner').innerHTML += button(
       'unfreeze',
@@ -156,7 +174,7 @@ export function tools(p: Project) {
       'glass',
       '回到基础姿势',
     )
-  $('guides').hidden = !s.guides || !photo
+  $('guides').hidden = !s.guides || !lensMode
 }
 export function axis(stage: Stage) {
   const m = new Matrix4().makeRotationFromQuaternion(stage.cam.quaternion.clone().invert())
@@ -202,7 +220,6 @@ export function photoPanel(p: Project) {
     tabs.map(([k, label, ic]) => button('tab:' + k, label, ic, s.tab === k ? 'on' : '')).join('') +
     '</div>'
   const reset = ib('resetTab', 'RotateCcw', '重置当前设置')
-  const ortho = c.kind === 'ortho'
   if (s.tab === 'light')
     return (
       nav +
@@ -228,13 +245,20 @@ export function photoPanel(p: Project) {
  <section>${title('编辑辅助')}${toggle('w.grid', '地面网格', w.grid)}${toggle('guides', '三分线', s.guides)}<p class="dim">网格和辅助线不会出现在导出图片里。</p></section>
  </div>`
     )
+  return nav + '<div class="propScroll">' + cameraControls(p, c) + '</div>'
+}
+function panControl(key: 'x' | 'y', value: number) {
+  const limit = Math.max(100, Math.ceil(Math.abs(value) / 100) * 100)
+  return range('c.' + key, key === 'x' ? '水平平移' : '垂直平移', value, -limit, limit, '%', 0.25)
+}
+export function cameraControls(p: Project, c: Project['camera'], animated = false) {
+  const ortho = c.kind === 'ortho'
+  const reset = ib('resetTab', 'RotateCcw', animated ? '重置这一帧的镜头' : '重置当前设置')
   const lensChoice = lenses.findIndex(
     (v) => v.kind === c.kind && (ortho || (v.fov === c.fov && v.lens === c.lens)),
   )
-  return (
-    nav +
-    `<div class="propScroll"><section>${title('镜头预设', '<div class="inline">' + ib('shotDialog', 'Bookmark', '记住当前机位') + reset + '</div>')}
- ${p.shots?.length ? `<div class="shots">${p.shots.map((shot, i) => '<div>' + button('shot:' + i, shot.name, 'Camera', 'small', shot.name + ' · ' + shot.camera.fov + '°') + ib('removeShot:' + i, 'X', '删除机位', 'tiny') + '</div>').join('')}</div>` : ''}
+  return `<section>${title('镜头预设', animated ? reset : '<div class="inline">' + ib('shotDialog', 'Bookmark', '记住当前机位') + reset + '</div>')}
+ ${p.shots?.length ? `<div class="shots">${p.shots.map((shot, i) => '<div>' + button('shot:' + i, shot.name, 'Camera', 'small', shot.name + ' · ' + shot.camera.fov + '°') + (animated ? '' : ib('removeShot:' + i, 'X', '删除机位', 'tiny')) + '</div>').join('')}</div>` : ''}
  <div class="opt-grid lens-options">${lenses.map((item, i) => button('lens:' + i, item.name, item.symbol, i === lensChoice ? 'on' : '')).join('')}</div>
  ${range('c.fov', '视野角度', c.fov, 10, 115, '°', 1, ortho)}
  ${range('c.lens', '镜头畸变', c.lens, -100, 100, '%')}
@@ -257,8 +281,8 @@ export function photoPanel(p: Project) {
  ${toggle('guides', '三分线', s.guides)}
  </section><section>${title('拍摄角度', ib('view', 'View', '快速切换视角'))}
  ${range('c.yaw', '水平旋转', c.yaw, -180, 180, '°')}${range('c.pitch', '俯仰角', c.pitch, -89, 89, '°')}
- </section></div>`
-  )
+ ${animated ? panControl('x', c.x) + panControl('y', c.y) : ''}
+ </section>`
 }
 const thumbs: string[] = []
 let cache = ''

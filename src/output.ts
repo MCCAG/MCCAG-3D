@@ -1,6 +1,7 @@
 import { drawSheet } from './sheet.ts'
 import { exportSizes, frameRates } from './project.ts'
 import type { OutputSettings } from './project.ts'
+import { hasMotion } from './cameraMotion.ts'
 import { samplePart } from './actions.ts'
 import { place } from './mesh.ts'
 import { captureWorkspace, session as s } from './session.ts'
@@ -21,7 +22,13 @@ export function saveProject(a: Studio, bb = false) {
     saveFile(projectJSON(a.p, captureWorkspace(a.p)), root + '.mccag3d')
     a.persist()
   }
-  notify(bb ? '已导出 Blockbench 方块工程' : '已保存完整工程')
+  notify(
+    bb
+      ? a.p.clips.some((c) => c.camera?.keys.length)
+        ? '已导出方块工程，镜头动画请用 .mccag3d 保存'
+        : '已导出 Blockbench 方块工程'
+      : '已保存完整工程',
+  )
 }
 export async function saveTexture(a: Studio) {
   const tile = a.stage.model.tiles.get(s.texture)
@@ -37,10 +44,11 @@ function dimensions(a: Studio) {
   const size = +$<HTMLSelectElement>('exportSize').value
   if ($<HTMLSelectElement>('exportFormat').value === 'sheet')
     return { w: size, h: Math.round(size * 0.4) }
+  const frame = a.outputView().camera.frame
   const aspect =
-    a.p.camera.frame === '自由'
+    frame === '自由'
       ? a.lastRatio
-      : a.p.camera.frame
+      : frame
           .split(':')
           .map(Number)
           .reduce((w, h) => w / h)
@@ -56,7 +64,7 @@ function updateExport(a: Studio) {
   const sheet = $<HTMLSelectElement>('exportFormat').value === 'sheet'
   $('fpsBox').hidden = !gif
   $('standBox').hidden = !sheet || !a.p.parts.some((n) => n.role === 'player')
-  $('ratioLabel').textContent = sheet ? '5:2' : a.p.camera.frame
+  $('ratioLabel').textContent = sheet ? '5:2' : a.outputView().camera.frame
   const fps = +$<HTMLSelectElement>('fps').value
   const frames = Math.max(1, Math.ceil(a.clip.duration * fps))
   $('lengthInfo').textContent = gif
@@ -67,19 +75,20 @@ function updateExport(a: Studio) {
 }
 export function exportDialog(a: Studio) {
   a.stop()
-  const last = a.p.output
-  const gif = s.mode === 'animate' && Object.values(a.clip.tracks).some((t) => t.length > 1)
+  const animation = s.mode === 'animate'
+  const last = animation ? a.clip.output : a.p.output
+  const gif = animation && hasMotion(a.clip) && last?.format !== 'png'
   showDialog(
     '导出作品',
     `<div class="exportOptions">
   <div id="outputPreview" class="checker"><canvas id="thumbOut"></canvas></div>
   <div class="exportFields">
-   <label>文件格式<select id="exportFormat"><option value="png">PNG 静态图片</option><option value="sheet">四面展示图 PNG</option><option value="gif" ${gif ? 'selected' : ''}>GIF 循环动画</option></select></label>
+   <label>文件格式<select id="exportFormat"><option value="png">${animation ? 'PNG 当前帧' : 'PNG 静态图片'}</option>${animation ? '<option value="gif" ' + (gif ? 'selected' : '') + '>GIF 循环动画</option>' : '<option value="sheet">四面展示图 PNG</option>'}</select></label>
    <label>长边尺寸<select id="exportSize"></select></label>
    <label id="fpsBox" hidden>每秒帧数<select id="fps">${frameRates.map((n) => '<option ' + (n === (last?.fps ?? 12) ? 'selected' : '') + '>' + n + '</option>').join('')}</select></label>
    <label class="row toggle" id="standBox" hidden>使用标准站姿<input id="stand" type="checkbox" ${last?.stand === false ? '' : 'checked'}></label>
    <label class="row toggle">透明背景<input id="alpha" type="checkbox" ${(last?.alpha ?? a.p.world.sky === 'clear') ? 'checked' : ''}></label>
-   <div class="row"><strong id="resolution"></strong><span class="dim" id="ratioLabel">${esc(a.p.camera.frame)}</span></div>
+   <div class="row"><strong id="resolution"></strong><span class="dim" id="ratioLabel">${esc(a.outputView().camera.frame)}</span></div>
   </div>
  </div>
  <p class="dim" id="lengthInfo"></p>
@@ -90,7 +99,7 @@ export function exportDialog(a: Studio) {
   )
   const size = $<HTMLSelectElement>('exportSize'),
     format = $<HTMLSelectElement>('exportFormat')
-  if (!gif && last?.format === 'sheet') format.value = 'sheet'
+  if (!animation && last?.format === 'sheet') format.value = 'sheet'
   const adjust = () => {
     const kind = format.value as OutputSettings['format']
     const preferred =
@@ -111,7 +120,18 @@ export function exportDialog(a: Studio) {
     a.gizmo.group.visible = false
     if (format.value === 'sheet')
       drawSheet(a, project, 320, 128, $<HTMLInputElement>('stand').checked, el)
-    else a.stage.draw(project, w * k, h * k, false, el)
+    else {
+      const view = a.outputView()
+      a.stage.draw(
+        { ...project, camera: view.camera },
+        w * k,
+        h * k,
+        false,
+        el,
+        view.framing,
+        a.lightAnchor,
+      )
+    }
     a.gizmo.configure(a.p)
     a.invalidate()
   }
@@ -136,8 +156,8 @@ export async function download(a: Studio) {
     fps = +$<HTMLSelectElement>('fps').value
   const frames = gif ? Math.max(1, Math.ceil(a.clip.duration * fps)) : 1
   const alpha = $<HTMLInputElement>('alpha').checked
-  if (gif && !Object.values(a.clip.tracks).some((t) => t.length > 1))
-    throw Error('先到动画工作区添加两个关键帧，或使用「生成挥手动画」')
+  if (gif && !hasMotion(a.clip))
+    throw Error('请在镜头或同一部件上添加至少两个关键帧，也可以使用运镜预设')
   if (frames > 360) throw Error('动画超过 360 帧，请降低帧率或缩短片段')
   const max = a.stage.renderer.capabilities.maxTextureSize
   if (Math.max(w, h) > max) throw Error('当前设备不支持这个尺寸，请降低分辨率')
@@ -158,7 +178,10 @@ export async function download(a: Studio) {
   cancelled = false
   a.exporting = true
   a.gizmo.group.visible = false
-  const render = () => a.stage.draw(p, w, h, false, canvas)
+  const render = (time = s.time) => {
+    const view = a.outputView(time)
+    a.stage.draw({ ...p, camera: view.camera }, w, h, false, canvas, view.framing, a.lightAnchor)
+  }
   try {
     if (!gif) {
       const sheet = $<HTMLSelectElement>('exportFormat').value === 'sheet'
@@ -172,11 +195,12 @@ export async function download(a: Studio) {
           notify('已取消导出')
           return
         }
+        const time = (frame / frames) * a.clip.duration
         for (const n of p.parts) {
           const obj = a.stage.model.nodes.get(n.id)
-          if (obj) place(obj, samplePart(n, a.clip, (frame / frames) * a.clip.duration))
+          if (obj) place(obj, samplePart(n, a.clip, time))
         }
-        render()
+        render(time)
         const data = ctx.getImageData(0, 0, w, h).data
         const palette = quantize(data, alpha ? 255 : 256)
         const indexed = applyPalette(data, palette)
@@ -203,13 +227,15 @@ export async function download(a: Studio) {
         file + '-' + safeName(a.clip.name) + '.gif',
       )
     }
-    a.p.output = {
+    const output: OutputSettings = {
       format: $<HTMLSelectElement>('exportFormat').value as OutputSettings['format'],
       size: +$<HTMLSelectElement>('exportSize').value,
       fps,
       alpha,
       stand: $<HTMLInputElement>('stand').checked,
     }
+    if (s.mode === 'animate') a.clip.output = output
+    else a.p.output = output
     a.persist()
     modal.close()
     notify(`已导出 ${w} × ${h} ${gif ? 'GIF' : 'PNG'}`)

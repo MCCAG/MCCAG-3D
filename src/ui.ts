@@ -210,6 +210,7 @@ export function range(
   disabled = false,
 ) {
   const off = disabled ? 'disabled' : ''
+  v = Math.round(v * 1000) / 1000
   return `<div class="range ${disabled ? 'disabled' : ''}"><div class="row"><label for="r-${key}">${label}</label><div class="number"><input type="number" aria-label="${label}数值" min="${min}" max="${max}" step="${step}" data-field="${key}" value="${v}" ${off}><small>${unit}</small></div></div><input type="range" min="${min}" max="${max}" step="${step}" id="r-${key}" data-field="${key}" value="${v}" style="--v:${((v - min) / (max - min)) * 100}%" ${off}></div>`
 }
 export const toggle = (key: string, label: string, v: boolean) =>

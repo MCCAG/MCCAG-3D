@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { Model, rad, imageOf } from './mesh.ts'
-import type { CameraState, Project, World } from './project.ts'
+import type { CameraState, Framing, Project, World } from './project.ts'
 import { backdrop } from './backdrop.ts'
 
 export const fitSpan = (size: T.Vector3) => Math.max(1, size.x, size.y, size.z, 0.84 * size.length())
@@ -134,7 +134,15 @@ export class Stage {
     this.remember(p)
   }
   remember(p: Project) {
-    p.framing = { center: this.center.toArray(), span: this.span, floor: this.baseY }
+    p.framing = this.framing()
+  }
+  framing(): Framing {
+    return { center: this.center.toArray(), span: this.span, floor: this.baseY }
+  }
+  useFraming(frame: Framing) {
+    this.center.set(...frame.center)
+    this.span = frame.span
+    this.baseY = frame.floor
   }
   bounds() {
     const bounds = new T.Box3()
@@ -152,9 +160,12 @@ export class Stage {
     this.span = fitSpan(size)
     this.baseY = bounds.min.y
   }
-  lens(c: CameraState, width: number, height: number) {
+  currentLens = 0
+  lens(c: CameraState, width: number, height: number, framing?: Framing) {
     const aspect = width / height
-    const span = this.span
+    this.currentLens = c.lens
+    const span = framing?.span ?? this.span
+    const center = framing ? new T.Vector3(...framing.center) : this.center
     const padding =
       (c.kind === 'perspective' ? Math.max(0, c.fov - 42) * 0.0034 : 0) + Math.max(0, c.lens) * 0.0011
     const visible = (span * 1.34 * (1 + padding) * 100) / c.zoom / Math.min(1, aspect)
@@ -172,34 +183,35 @@ export class Stage {
     cam.near = Math.max(0.002, span / 2000)
     cam.far = dist + span * 80
     cam.updateProjectionMatrix()
-    cam.position
-      .setFromSphericalCoords(dist, Math.PI * 0.5 - c.pitch * rad, c.yaw * rad)
-      .add(this.center)
-    cam.lookAt(this.center)
+    cam.position.setFromSphericalCoords(dist, Math.PI * 0.5 - c.pitch * rad, c.yaw * rad).add(center)
+    cam.lookAt(center)
     cam.rotateZ(c.roll * rad)
     cam.translateX((-c.x * span) / 100)
     cam.translateY((c.y * span) / 100)
     cam.updateMatrixWorld()
   }
-  illuminate(w: World, helpers = true) {
-    const size = this.span
-    const { x, z } = this.center
+  illuminate(w: World, helpers = true, anchor?: Framing) {
+    // Lights and shadows stay fixed over a take, even if its camera moves.
+    const size = anchor?.span ?? this.span
+    const center = anchor ? new T.Vector3(...anchor.center) : this.center
+    const { x, z } = center
+    const floor = anchor?.floor ?? this.baseY
     this.grid.visible = helpers && w.grid
     this.grid.scale.setScalar(size * 5)
-    this.grid.position.set(x, this.baseY - 0.08, z)
+    this.grid.position.set(x, floor - 0.08, z)
     this.grid.material.uniforms.size.value = size
     this.grid.material.uniforms.anchor.value.set(x, z)
     this.shadow.visible = w.shadow
-    this.shadow.position.set(x, this.baseY - 0.04, z)
+    this.shadow.position.set(x, floor - 0.04, z)
     this.shadow.scale.set(size * 0.83, size * 0.56, 1)
     this.lights.intensity = w.ambient * 0.021
     this.sun.intensity = w.intensity * 0.0175
     this.sun.color.set(w.lightColor)
     this.edge.intensity = w.intensity * 0.0085
-    this.sun.target.position.copy(this.center)
+    this.sun.target.position.copy(center)
     this.sun.position
       .setFromSphericalCoords(size * 2, Math.PI * 0.5 - rad * w.altitude, w.azimuth * rad)
-      .add(this.center)
+      .add(center)
     const sc = this.sun.shadow.camera
     Object.assign(sc, {
       left: -size * 0.85,
@@ -212,7 +224,15 @@ export class Stage {
     sc.updateProjectionMatrix()
     this.sun.castShadow = w.shadow
   }
-  draw(p: Project, w: number, h: number, helpers = true, dest = this.canvas) {
+  draw(
+    p: Project,
+    w: number,
+    h: number,
+    helpers = true,
+    dest = this.canvas,
+    framing?: Framing,
+    anchor?: Framing,
+  ) {
     const width = Math.max(1, Math.round(w)),
       height = Math.max(1, Math.round(h))
     const offscreen = dest !== this.canvas
@@ -227,8 +247,8 @@ export class Stage {
       this.lastBG = key
       this.lastPhoto = this.image
     }
-    this.lens(p.camera, width, height)
-    this.illuminate(sky, helpers)
+    this.lens(p.camera, width, height, framing)
+    this.illuminate(sky, helpers, anchor)
     const r = this.renderer
     if (r.domElement.width !== width || r.domElement.height !== height) r.setSize(width, height, false)
     if (p.camera.lens !== 0) {

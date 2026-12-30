@@ -146,7 +146,7 @@ try {
   await wait(250)
   await click('play')
   await click('time:0.45')
-  await click('mode:photo')
+  await click('freeze')
   await buttonVisible('unfreeze')
   await click('unfreeze')
   await click('frame:1:1')

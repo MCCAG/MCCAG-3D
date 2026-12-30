@@ -1,6 +1,7 @@
 import { clamp, faces } from './project.ts'
 import type { Project, Side } from './project.ts'
 export type Mode = 'model' | 'paint' | 'animate' | 'photo'
+export type Track = 'parts' | 'camera'
 export type Tool =
   | 'select'
   | 'move'
@@ -29,6 +30,7 @@ export const session = {
   uvGrid: true,
   guides: false,
   activeClip: 0,
+  track: 'parts' as Track,
   time: 0,
   playing: false,
   loop: true,
@@ -36,6 +38,7 @@ export const session = {
   theme: 'day',
   objectSpace: 'local' as 'local' | 'world',
 }
+export const editingCamera = () => session.mode === 'animate' && session.track === 'camera'
 
 // File state is explicit. Theme, transient playback and the undo stack stay on this device.
 export function captureWorkspace(p: Project) {
@@ -55,6 +58,7 @@ export function captureWorkspace(p: Project) {
     uvGrid: s.uvGrid,
     guides: s.guides,
     clip: p.clips[s.activeClip]?.id ?? p.clips[0].id,
+    track: s.track,
     time: s.time,
     loop: s.loop,
     snap: s.snap,
@@ -76,7 +80,9 @@ export function restoreWorkspace(p: Project, state: unknown) {
   const existing = (list: string[]) =>
     new Set(Array.isArray(list) ? list.slice(0, 1024).filter((id) => ids.has(id)) : [])
   s.mode = w.mode
-  s.tool = toolsByMode[w.mode].includes(w.tool) ? w.tool : toolsByMode[w.mode][0]
+  s.track = w.track === 'camera' ? 'camera' : 'parts'
+  const available = editingCamera() ? toolsByMode.photo : toolsByMode[w.mode]
+  s.tool = available.includes(w.tool) ? w.tool : available[0]
   s.tab = ['light', 'bg'].includes(w.tab) ? w.tab : 'camera'
   if (ids.has(w.selected)) s.selected = w.selected
   s.extra = s.mode === 'model' ? existing(w.extra) : new Set()
