@@ -1,3 +1,4 @@
+import { clearPins, dropMount } from './mountInput.ts'
 import { clamp, round } from './project.ts'
 import type { CameraState } from './project.ts'
 import { locked, reparent } from './actions.ts'
@@ -19,7 +20,7 @@ interface Drag {
 }
 export function pointer(
   a: Studio,
-  importFiles: (files: File[]) => Promise<void>,
+  importFiles: (files: File[], mount?: number, shift?: boolean) => Promise<void>,
   context: (e: PointerEvent) => void,
 ) {
   const scene = a.stage.canvas
@@ -249,7 +250,8 @@ export function pointer(
   document.addEventListener('dragover', (e) => {
     if (e.dataTransfer?.types.includes('Files')) {
       e.preventDefault()
-      $('drop').hidden = false
+      $('drop').hidden = $<HTMLDialogElement>('modal').open
+      dropMount(a, e, true)
       return
     }
     const t = (e.target as HTMLElement).closest<HTMLElement>('[data-node],#tree')
@@ -260,6 +262,7 @@ export function pointer(
     }
   })
   function clearDrag() {
+    clearPins()
     $('drop').hidden = true
     document.querySelectorAll('.drop').forEach((el) => el.classList.remove('drop'))
   }
@@ -277,7 +280,7 @@ export function pointer(
     if (a.busy || a.exporting) return
     const files = Array.from(e.dataTransfer?.files || [])
     if (files.length) {
-      void importFiles(files).catch((err) => a.recover(err))
+      void importFiles(files, dropMount(a, e), e.shiftKey).catch((err) => a.recover(err))
       return
     }
     const t = (e.target as HTMLElement).closest<HTMLElement>('[data-node],#tree')

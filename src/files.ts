@@ -1,3 +1,5 @@
+import { nextSkin } from './drop.ts'
+import { anchors, wearAt } from './accessory.ts'
 import { session as s } from './session.ts'
 import { blank, node, example, uid } from './project.ts'
 import { imageFile, applySkin, analyzeSkin, blankTexture } from './images.ts'
@@ -85,17 +87,23 @@ export async function newProject(a: Studio, action: string) {
   await a.replace(p, action === 'newPlayer' ? 'photo' : 'model')
   if (action === 'newModel') a.select(p.parts[1].id)
 }
-async function appendModel(a: Studio, loaded: Imported, parent: string | null) {
+export async function appendModel(a: Studio, loaded: Imported, parent: string | null, mount?: number) {
   const { project: b } = loaded
   if (parent && locked(a.p, find(a.p, parent))) throw Error('请先解锁要挂载的分组')
   if (a.p.textures.length + b.textures.length > 64) throw Error('贴图超过 64 张，请清理当前工程再试')
   const roots = b.parts.filter((n) => !n.parent)
-  const single = roots.length === 1 && roots[0].kind === 'group' && roots[0].pos.every((v) => v === 0)
+  const single =
+    roots.length === 1 &&
+    roots[0].kind === 'group' &&
+    (roots[0].pos.every((v) => v === 0) || roots[0].mount !== undefined)
   const group = single ? roots[0] : node(b.name)
   if (a.p.parts.length + b.parts.length + (single ? 0 : 1) > 1024)
     throw Error('合并后将超过 1024 个部件，请先拆分模型')
   group.parent = parent
-  if (parent === 'head') group.pos = [0, 8, 0]
+  const saved = group.mount
+  if (mount !== undefined) wearAt(group, mount)
+  else if (saved !== undefined && parent === anchors[saved].parent) wearAt(group, saved)
+  else if (parent === 'head') group.pos = [0, 8, 0]
   if (!single) for (const n of roots) n.parent = group.id
   for (const n of b.parts) if (n.kind === 'group' && n !== group) s.collapsed.add(n.id)
   await a.commit(
@@ -105,6 +113,7 @@ async function appendModel(a: Studio, loaded: Imported, parent: string | null) {
       a.p.textures.push(...b.textures)
       for (const c of b.clips) if (Object.keys(c.tracks).length) a.p.clips.push(c)
       s.selected = group.id
+      if (group.mount !== undefined) s.collapsed.add(group.id)
       s.extra.clear()
       if (parent) s.collapsed.delete(parent)
       s.texture = b.textures[0]?.id || s.texture
@@ -191,15 +200,18 @@ export async function importUserFiles(a: Studio, files: File[], mode: InputKind 
     } else {
       const { src } = await imageFile(file, 'skin')
       const traits = await analyzeSkin(src)
-      await a.commit(() => {
-        delete a.p.still
-        applySkin(a.p, src, file.name, traits)
-        s.texture = 'skin'
-        s.selected = 'player'
-      }, 'fit')
+      await a.commit(
+        () => {
+          applySkin(a.p, src, file.name, traits)
+          s.texture = 'skin'
+          s.selected = 'player'
+        },
+        a.p.parts.some((n) => n.role === 'player') ? 'load' : 'fit',
+      )
       message = '已导入' + (traits.old ? '旧版' : traits.slim ? '细臂' : '宽臂') + '皮肤'
     }
     $<HTMLDialogElement>('modal').close()
+    if (message.endsWith('皮肤')) nextSkin(a)
     notify(message, message.includes('缺少') || message.includes('略过'))
   } finally {
     a.busy = false

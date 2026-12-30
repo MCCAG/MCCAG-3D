@@ -1,3 +1,4 @@
+import { piecePanel } from './sceneDialog.ts'
 import { find, keyTimes, locked, samplePart } from './actions.ts'
 import { faces, round, zero } from './project.ts'
 import type { Part, Project, V3 } from './project.ts'
@@ -62,7 +63,7 @@ function facePanel(part: Part, p: Project) {
 export function modelPanel(p: Project) {
   const n = selection(p)
   if (!n)
-    return `<section class="empty">${icon('Box', 35)}<h2>选择一个部件</h2><p>点击画面中的模型，或在左边选择分组和方块。</p>${button('newCube', '添加方块', 'Plus', 'secondary full')}</section>`
+    return `<section class="empty">${icon('Box', 35)}<h2>选择一个部件</h2><p>点击画面中的模型，或在左边选择分组和方块。</p>${button('x:scenes', '搭建场景', 'Layers', 'primary full')}${button('newCube', '添加方块', 'Plus', 'secondary full')}</section>`
   if (s.extra.size && s.mode === 'model') {
     return `<div class="propScroll"><section>${title('已选择 ' + (s.extra.size + 1) + ' 个部件', ib('clearMulti', 'X', '结束多选'), 'Layers')}
    ${button('group', '组合选中部件', 'FolderPlus', 'primary full')}
@@ -106,10 +107,24 @@ export function modelPanel(p: Project) {
  ${range('n.inflate', '膨胀', n.inflate, -1, 2, '', 0.05)}${colorField('n.color', '无纹理面颜色', n.color)}</section>${facePanel(n, p)}`
       : ''
   const animationFields = animation ? keyControls(p) : ''
+  const entry = animation
+    ? '<div class="opt-grid space-top">' +
+      button('x:moves', '动作组合', 'WandSparkles') +
+      button('x:follow', '镜头跟随', 'Focus') +
+      button('x:grab', '拖动摆姿', 'PersonStanding', s.tool === 'grab' ? 'on' : '') +
+      button('x:loopFix', '循环变速', 'RotateCw') +
+      '</div>'
+    : '<div class="opt-grid space-top">' +
+      button('x:pixel', '像素配件', 'ImagePlus') +
+      button('x:closet', '配件库', 'Crown') +
+      '</div>' +
+      (!n.role && !n.setPiece
+        ? button('x:collect', '收藏这个配件', 'Bookmark', 'secondary full space-top')
+        : '')
   return `<div class="propScroll"><section>${heading}
  <div class="name-line"><input class="text-field" aria-label="部件名称" value="${esc(n.name)}" maxlength="80" data-field="partName" ${frozen ? 'disabled' : ''}>${ib('lock:' + n.id, n.locked ? 'Lock' : 'LockOpen', n.locked ? '解锁' : '锁定')}</div>
  ${frozen ? '<p class="dim">已锁定，请先解锁部件或上级分组。</p>' : ''}
- <fieldset ${frozen ? 'disabled' : ''}>${fields}</fieldset>
+ <fieldset ${frozen ? 'disabled' : ''}>${fields}</fieldset>${animation ? '' : piecePanel(p, n)}${n.setPiece && !animation ? '' : entry}
  </section>${animationFields}${fieldsCube}
  ${!animation && n.kind === 'group' && !n.role ? '<section>' + button('ungroup', '解散分组', 'Unlink', 'outline full') + '</section>' : ''}
  <section>${title('操作设置')}
@@ -118,7 +133,7 @@ export function modelPanel(p: Project) {
    ['world', '世界坐标'],
  ])}
  ${toggle('snap', '吸附步长', s.snap)}
- <p class="dim">${s.tool === 'pivot' ? '拖动轴心不会改变模型外观。' : s.snap ? '移动每格 0.5，旋转每格 5°，缩放每格 0.05。' : '拖动轴线连续调整，或在数值框中输入精确值。'}</p>
+ <p class="dim">${s.tool === 'pivot' ? '拖动轴心不会改变模型外观。' : s.snap ? '半格吸附，旋转步长 5°。靠近挂点自动对齐，Shift 暂停挂点吸附。' : '拖动轴线连续调整，或在数值框中输入精确值。'}</p>
  </section>${skinControls}</div>`
 }
 function keyControls(p: Project) {
@@ -204,6 +219,7 @@ export function paintPanel(p: Project) {
   return `<div class="propScroll"><section>${title('像素画笔', ib('addTexture', 'Plus', '新建或导入贴图'), 'Paintbrush')}
  ${colorField('ink', '当前颜色', s.ink)}<div class="swatches">${palette}</div>
  ${range('radius', '笔刷大小', s.radius, 1, 16, 'px')}${toggle('mirror', '左右镜像绘制', s.mirror)}
+ <div class="opt-grid space-top">${button('x:dye', '局部换色', 'Palette')}${button('x:seams', '检查接缝', 'Scan')}</div>
  </section><section>${title('纹理画布', ib('saveTexture', 'Download', '导出所选 PNG 贴图'))}
  ${active ? `<select class="full" aria-label="选择贴图" data-field="tex">${options}</select><div class="atlas checker"><canvas id="textureCanvas" width="512" height="512"></canvas></div><div class="row">${button('replaceTexture', '替换贴图', 'ImagePlus', 'small')}${button('uvGrid', s.uvGrid ? '隐藏网格' : '显示网格', 'Grid3X3', 'small')}</div>` : '<p class="dim">在方块上绘制会自动创建贴图。</p>'}
  </section><section>${title('绘制提示')}<p class="dim">直接在模型或纹理上画。按住 Alt 取色，按住中键或空格拖动旋转，右键拖动平移。蓝框是当前面的 UV 范围。</p></section></div>`

@@ -1,0 +1,10 @@
+// Offline, local subset of MCCAG/MCCAG-v4 (34dabab). No network or account APIs.
+export { setView, defaults } from './quick.js'
+export { equipment, outfits, materials, expressions, armorSlots } from './rig-options.js'
+export { patterns, patternTile } from './patterns.js'
+export { withExpression, faceBox, shiftFace } from './expressions.js'
+export { headwear } from './headwear.js'
+export { setArmor, armorLayers } from './armor.js'
+export { setItems, itemTile, firstItem, lastItem } from './items.js'
+export { readPose, writePose } from './rig-params.js'
+export { heldItem } from './held-items.js'

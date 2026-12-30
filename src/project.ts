@@ -1,3 +1,6 @@
+import type { RenderSpec } from './renderData.ts'
+import type { Recipe } from './deliveryData.ts'
+import type { PhotoSettings, FaceSettings } from './styleData.ts'
 export type V3 = [number, number, number]
 export type UV = [number, number, number, number]
 export const faces = ['east', 'west', 'up', 'down', 'south', 'north'] as const
@@ -50,6 +53,13 @@ export interface Part extends Transform {
   faces: FaceMap
   role?: string
   origins?: ModelSource[]
+  bend?: number
+  wear?: { slot: string; choice: string; grip?: boolean }
+  mount?: number
+  linked?: boolean
+  setPiece?: 'set' | 'prop'
+  emission?: number
+  lamp?: { color: string; power: number; distance: number }
 }
 export interface CameraState {
   kind: 'perspective' | 'ortho'
@@ -64,7 +74,16 @@ export interface CameraState {
   frame: string
 }
 export interface World {
-  sky: 'sky' | 'clear' | 'gradient' | 'solid' | 'image'
+  sky: 'sky' | 'clear' | 'gradient' | 'solid' | 'image' | 'rays' | 'pixels' | 'radial'
+  angle?: number
+  bgScale?: number
+  bgX?: number
+  bgY?: number
+  scenery?: number
+  rays?: number
+  ambientColor?: string
+  groundColor?: string
+  ground?: boolean
   top: string
   bottom: string
   background?: string
@@ -127,6 +146,7 @@ export interface Project {
   name: string
   identity: ProjectIdentity
   output?: OutputSettings
+  render?: RenderSpec
   shots?: Shot[]
   relief?: boolean
   framing?: Framing
@@ -134,6 +154,9 @@ export interface Project {
   parts: Part[]
   textures: Texture[]
   camera: CameraState
+  delivery?: Recipe
+  photo?: PhotoSettings
+  face?: FaceSettings
   world: World
   clips: Clip[]
   pose: string
@@ -406,9 +429,21 @@ export const presets = [
 ] as const
 export function pose(project: Project, index: number) {
   const preset = presets[index]
+  const restore = project.parts.some((n) => n.linked)
+  const original = restore ? skinParts(project.slim) : []
+  if (project.photo) {
+    project.photo.onlyHead = false
+    project.photo.preset = -1
+  }
   for (const [i, role] of roles.entries()) {
     const part = project.parts.find((n) => n.role === role)
     if (!part) continue
+    if (part.linked) {
+      part.pos = [...original.find((n) => n.role === role)!.pos]
+      part.scale = one()
+      delete part.linked
+    }
+    delete part.bend
     part.rot = [...preset.angles[i]]
     if (role === 'head') part.scale = [preset.head, preset.head, preset.head]
   }

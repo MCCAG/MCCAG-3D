@@ -1,3 +1,7 @@
+import { lightsPanel } from './sceneDialog.ts'
+import { hideScenery, sceneryIDs, hasSet } from './sceneGraph.ts'
+import { avatarPanel, bgPanel, fxPanel, quickPhoto } from './photoPanels.ts'
+import { dressPanel } from './wardrobe.ts'
 import { Matrix4, Vector3 } from 'three'
 import { icon, esc, $, ib, button, range, toggle, segment, title, colorField } from './ui.ts'
 import type { Icon } from './ui.ts'
@@ -31,6 +35,7 @@ export function header(p: Project, canUndo: boolean, canRedo: boolean) {
     ib('undo', 'Undo2', '撤销  Ctrl+Z', '', canUndo ? '' : 'disabled') +
     ib('redo', 'Redo2', '重做  Ctrl+Y', '', canRedo ? '' : 'disabled') +
     '<i class="line"></i>' +
+    button('x:hub', '创作', 'WandSparkles', 'hub-toggle4', '创作工具') +
     ib('help', 'CircleHelp', '操作指南  ?') +
     ib('theme', s.theme === 'day' ? 'Moon' : 'Sun', '切换日夜主题') +
     button('export', '导出', 'Download', 'primary export')
@@ -98,7 +103,7 @@ export function left(p: Project) {
   ${title('场景', ib('add', 'Plus', '添加到场景', 'pale'), 'Layers')}
   <div id="tree">${tree(null) || '<p class="dim">导入模型或添加第一个方块</p>'}</div>
   ${edit ? '<div class="row tree-actions">' + ib('newCube', 'Box', '添加方块  N') + (s.extra.size ? ib('group', 'FolderPlus', '组合选中部件  Ctrl+G', 'on') : ib('newGroup', 'FolderPlus', '添加分组')) + ib('duplicate', 'Copy', '复制  Ctrl+D') + ib('mirror', 'FlipHorizontal2', '镜像复制') + ib('remove', 'Trash2', '删除  Del') + '</div>' : ''}
-  <div class="import-actions">${button('import', '导入模型', 'FileBox', 'secondary full')}</div>
+  <div class="import-actions new-scene4">${button('x:scenes', '场景库', 'Layers', 'secondary')}${button('import', '导入模型', 'FileBox', 'secondary')}</div>
  </section>
  <section class="textures">
   ${title('纹理', ib('addTexture', 'Plus', '添加纹理'), 'Image')}
@@ -136,6 +141,10 @@ export function tools(p: Project, viewCamera = p.camera, free = false) {
       : moveTools.slice(0, s.mode === 'model' ? 5 : 4)
   $('tools').innerHTML =
     items.map(([t, i, title]) => ib('tool:' + t, i, title, s.tool === t ? 'on' : '')).join('') +
+    (!painting && !editingCamera() && p.parts.some((n) => n.role === 'ra')
+      ? ib('x:grab', 'PersonStanding', '拖动手脚摆姿势', s.tool === 'grab' ? 'on' : '')
+      : '') +
+    (photo ? ib('x:region', 'Focus', '拖框取景', s.tool === 'region' ? 'on' : '') : '') +
     '<i class="line"></i>' +
     ib('fit', 'Scan', '居中适配  F') +
     ib('grid', 'Grid3X3', '地面网格', p.world.grid ? 'checked' : '') +
@@ -155,15 +164,22 @@ export function tools(p: Project, viewCamera = p.camera, free = false) {
       'glass',
       '退出部件编辑的临时视角',
     )
-  const gesture = lensMode
-    ? s.tool === 'pan'
-      ? '左键平移'
-      : s.tool === 'zoom'
-        ? '左键缩放'
-        : '左键旋转'
-    : painting
-      ? '左键绘制'
-      : '点击选择'
+  const gesture =
+    s.tool === 'arrange'
+      ? '拖动摆放 · Esc 结束'
+      : s.tool === 'grab'
+        ? '拖动手脚摆姿势'
+        : s.tool === 'region'
+          ? '拖出取景框'
+          : lensMode
+            ? s.tool === 'pan'
+              ? '左键平移'
+              : s.tool === 'zoom'
+                ? '左键缩放'
+                : '左键旋转'
+            : painting
+              ? '左键绘制'
+              : '点击选择'
   $('hints').innerHTML =
     `<span>${icon('Mouse', 14)}${gesture}</span>${painting ? '<span>中键旋转</span>' : ''}<span>右键平移</span><span>滚轮缩放</span>`
   if (photo && p.still)
@@ -212,21 +228,27 @@ export function photoPanel(p: Project) {
     w = p.world
   const tabs: [string, string, Icon][] = [
     ['camera', '镜头', 'Camera'],
+    ['avatar', '头像', 'UserRound'],
+    ['dress', '装扮', 'Crown'],
     ['light', '灯光', 'Sun'],
     ['bg', '背景', 'Image'],
+    ['fx', '特效', 'WandSparkles'],
   ]
   const nav =
-    '<div class="tabs">' +
-    tabs.map(([k, label, ic]) => button('tab:' + k, label, ic, s.tab === k ? 'on' : '')).join('') +
+    '<div class="tabs photo-tabs">' +
+    tabs.map(([k, label]) => button('tab:' + k, label, null, s.tab === k ? 'on' : '')).join('') +
     '</div>'
   const reset = ib('resetTab', 'RotateCcw', '重置当前设置')
+  if (s.tab === 'avatar') return nav + avatarPanel(p)
+  if (s.tab === 'fx') return nav + fxPanel(p)
+  if (s.tab === 'dress') return nav + dressPanel(p)
   if (s.tab === 'light')
     return (
       nav +
       `<div class="propScroll">
  <section>${title('布光', reset)}<div class="opt-grid">${['柔和日光', '金色傍晚', '月光', '平光'].map((v, i) => button('light:' + i, v, ['Sun', 'SunDim', 'Moon', 'Contrast'][i] as Icon, 'outline')).join('')}</div></section>
  <section>${title('主光源')}${colorField('w.lightColor', '灯光颜色', w.lightColor)}${range('w.intensity', '光源强度', w.intensity, 0, 250, '%')}${range('w.azimuth', '方向', w.azimuth, -180, 180, '°')}${range('w.altitude', '高度', w.altitude, 0, 90, '°')}</section>
- <section>${title('环境')}${range('w.ambient', '环境亮度', w.ambient, 0, 200, '%')}${toggle('w.shadow', '人物与地面阴影', w.shadow)}</section></div>`
+ <section>${title('环境')}${range('w.ambient', '环境亮度', w.ambient, 0, 200, '%')}${colorField('w.ambientColor', '环境光', w.ambientColor ?? '#fffaff')}${colorField('w.groundColor', '地面反光', w.groundColor ?? '#d7e4ff')}${toggle('w.shadow', '投射阴影', w.shadow)}${toggle('w.ground', '地面投影', w.ground !== false)}</section>${lightsPanel(p)}</div>`
     )
   if (s.tab === 'bg')
     return (
@@ -241,11 +263,12 @@ export function photoPanel(p: Project) {
  <div class="color-options">${palettes.map(([name, a, b], i) => `<button data-act="palette:${i}" title="${name}" class="${a === w.top && b === w.bottom && w.sky !== 'image' && w.sky !== 'clear' ? 'on' : ''}"><i style="background:linear-gradient(${a},${b})"></i>${name}</button>`).join('')}</div>
  ${colorField('w.top', w.sky === 'solid' ? '背景色' : '顶部颜色', w.top)}${w.sky === 'solid' ? '' : colorField('w.bottom', '底部颜色', w.bottom)}
  ${w.sky === 'sky' ? toggle('w.clouds', '像素云朵', w.clouds) : ''}</section>
+ ${bgPanel(p)}
  <section>${title('自定义背景')}${button('background', w.background ? '更换背景图片' : '导入背景图片', 'ImagePlus', 'secondary full')}${w.background ? button('removeBg', '移除背景图片', 'Trash2', 'quiet full') : ''}</section>
  <section>${title('编辑辅助')}${toggle('w.grid', '地面网格', w.grid)}${toggle('guides', '三分线', s.guides)}<p class="dim">网格和辅助线不会出现在导出图片里。</p></section>
  </div>`
     )
-  return nav + '<div class="propScroll">' + cameraControls(p, c) + '</div>'
+  return nav + '<div class="propScroll">' + quickPhoto(p) + cameraControls(p, c) + '</div>'
 }
 function panControl(key: 'x' | 'y', value: number) {
   const limit = Math.max(100, Math.ceil(Math.abs(value) / 100) * 100)
@@ -275,7 +298,9 @@ export function cameraControls(p: Project, c: Project['camera'], animated = fals
    ],
    'ratios',
  )}
+ ${!['自由', '1:1', '16:9', '3:4', '9:16'].includes(c.frame) ? '<div class="note4">自定义画幅 ' + esc(c.frame) + '</div>' : ''}
  ${p.parts.some((n) => n.role === 'head') ? '<div class="compose">' + button('compose:full', '全身', 'PersonStanding') + button('compose:half', '半身', 'UserRound') + button('compose:face', '特写', 'Focus') + '</div>' : ''}
+ ${!animated && hasSet(p) ? '<div class="opt-grid space-top">' + button('fit', '场景全景', 'Scan') + button('x:arrange', '摆放物体', 'Move') + '</div>' : ''}
  ${range('c.zoom', '画面缩放', c.zoom, 20, 300, '%')}
  ${range('c.roll', '画面倾斜', c.roll, -180, 180, '°')}
  ${toggle('guides', '三分线', s.guides)}
@@ -295,14 +320,16 @@ export function thumbnails(p: Project, stage: Stage) {
     thumbs.length = 0
     return
   }
+  const skip = sceneryIDs(p)
   const key =
     JSON.stringify(
-      p.parts.map((n) =>
-        n.role ? [n.role, n.hidden, n.color] : [n.id, n.hidden, n.color, n.size, n.pos],
-      ),
+      p.parts
+        .filter((n) => !skip.has(n.id) && !n.role?.startsWith('guest_'))
+        .map((n) => (n.role ? [n.role, n.hidden, n.color] : [n.id, n.hidden, n.color, n.size, n.pos])),
     ) +
     String(p.slim) +
-    String(p.relief)
+    String(p.relief) +
+    JSON.stringify(p.face)
   if (
     cache === key &&
     materials.length === p.textures.length &&
@@ -313,6 +340,9 @@ export function thumbnails(p: Project, stage: Stage) {
   cache = key
   const sample = structuredClone(p),
     temp = document.createElement('canvas')
+  sample.photo = undefined
+  hideScenery(sample)
+  for (const n of sample.parts) if (n.role === 'guest_player') n.hidden = true
   sample.camera = camera()
   sample.camera.zoom = 105
   sample.world.sky = 'clear'

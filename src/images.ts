@@ -1,6 +1,7 @@
+import { Euler, Vector3 } from 'three'
 import { imageOf } from './mesh.ts'
 import type { Project, Texture } from './project.ts'
-import { skinParts, uid, pose } from './project.ts'
+import { add, skinParts, uid, pose, zero } from './project.ts'
 import { pngSize } from './storage.ts'
 
 export async function imageFile(file: File, kind: 'skin' | 'texture' | 'background') {
@@ -67,6 +68,7 @@ export function applySkin(
   const old = p.textures.findIndex((t) => t.id === 'skin')
   if (old < 0) p.textures.unshift(texture)
   else p.textures[old] = texture
+  const switchWidth = p.slim !== traits.slim
   p.slim = traits.slim
   const parts = skinParts(traits.slim, traits.old, traits.opaqueHat)
   const player = p.parts.find((n) => n.role === 'player')
@@ -80,11 +82,29 @@ export function applySkin(
         if (found.kind === 'cube') {
           found.faces = part.faces
           if (part.id.startsWith('ra-') || part.id.startsWith('la-')) found.size[0] = part.size[0]
-        } else if ((found.id === 'ra' || found.id === 'la') && [5.5, 6].includes(Math.abs(found.pos[0])))
-          found.pos[0] = part.pos[0]
+        } else if (switchWidth && (found.id === 'ra' || found.id === 'la')) {
+          const [x, y, z] = found.linked ? (p.parts.find((n) => n.id === 'body')?.rot ?? zero()) : zero()
+          const rad = Math.PI / 180
+          // Only compensate the change of shoulder width. Keep offsets, poses and keyed rotations.
+          const delta = new Vector3(
+            (found.id === 'ra' ? -1 : 1) * (traits.slim ? -0.5 : 0.5) * found.scale[0],
+            0,
+            0,
+          )
+            .applyEuler(new Euler(x * rad, y * rad, z * rad, 'ZYX'))
+            .toArray()
+          found.pos = add(found.pos, delta)
+          for (const clip of p.clips)
+            for (const key of clip.tracks[found.id] ?? []) key.pos = add(key.pos, delta)
+        }
       } else p.parts.push(part)
     }
-    const lost = p.parts.filter((n) => n.role?.endsWith('-outer') && !parts.some((t) => t.id === n.id))
+    for (const n of p.parts)
+      if (n.wear?.slot === 'chestplate' && (n.parent === 'la' || n.parent === 'ra'))
+        n.size[0] = traits.slim ? 3 : 4
+    const lost = p.parts.filter(
+      (n) => n.role?.endsWith('-outer') && !n.role.includes('_') && !parts.some((t) => t.id === n.id),
+    )
     p.parts = p.parts.filter((n) => !lost.includes(n))
     for (const clip of p.clips) for (const n of lost) delete clip.tracks[n.id]
   }

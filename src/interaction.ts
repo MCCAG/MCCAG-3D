@@ -36,12 +36,23 @@ export function hitTest(
     let visible = true
     for (let o: T.Object3D | null = hit.object; o; o = o.parent) if (!o.visible) visible = false
     if (!visible) continue
-    const face = faces[Math.floor(hit.faceIndex / 2)]
+    const face =
+      faces[hit.object.userData.jointed ? hit.face!.materialIndex : Math.floor(hit.faceIndex / 2)]
     const f = n.faces[face]
     if (f?.off) continue
     const tile = stage.model.tiles.get(f?.texture || '')
-    const u = clamp(hit.uv.x, 0, 0.9999999),
+    let u = clamp(hit.uv.x, 0, 0.9999999),
       v = clamp(1 - hit.uv.y, 0, 0.9999999)
+    // Portrait expressions temporarily map the entire front face to a cut-out texture.
+    if (
+      face === 'south' &&
+      (n.id === 'head-base' || n.id === 'head-outer') &&
+      stage.model.cubes.get(n.id)?.material[4].userData.expression &&
+      tile
+    ) {
+      u = ((n.id === 'head-base' ? 8 : 40) + 8 * u) / 64
+      v = (8 + 8 * v) / tile.meta.h
+    }
     if (tile && !transparent) {
       const x = Math.floor(tile.canvas.width * u),
         y = Math.floor(tile.canvas.height * v)
@@ -94,7 +105,10 @@ export class Gizmo {
     const selected = find(p, s.selected)
     const obj = stage.model.nodes.get(s.selected)
     this.outlines.clear()
-    const edit = s.mode === 'model' || (s.mode === 'animate' && !s.playing && !editingCamera())
+    const edit =
+      s.tool !== 'grab' &&
+      s.tool !== 'arrange' &&
+      (s.mode === 'model' || (s.mode === 'animate' && !s.playing && !editingCamera()))
     let visible = !!obj
     for (let a: T.Object3D | null | undefined = obj; a; a = a.parent) if (!a.visible) visible = false
     this.group.visible = edit && visible
@@ -127,7 +141,7 @@ export class Gizmo {
         const t = stage.model.nodes.get(id)
         if (t) outline(t)
       }
-      if (!s.extra.size && !locked(p, selected) && s.tool !== 'select') {
+      if (!s.extra.size && !locked(p, selected) && s.tool !== 'select' && s.tool !== 'grab') {
         ctl.enabled = true
         ctl.setMode(s.tool === 'rotate' ? 'rotate' : s.tool === 'scale' ? 'scale' : 'translate')
         ctl.setRotationSnap(s.snap ? rad * 5 : null)

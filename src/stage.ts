@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { Model, rad, imageOf } from './mesh.ts'
 import type { CameraState, Framing, Project, World } from './project.ts'
+import { finishFrame, hasFinish } from './frameArt.ts'
 import { backdrop } from './backdrop.ts'
 
 export const fitSpan = (size: T.Vector3) => Math.max(1, size.x, size.y, size.z, 0.84 * size.length())
@@ -68,6 +69,7 @@ export class Stage {
   lastBG = ''
   bg?: HTMLCanvasElement
   image?: HTMLImageElement
+  scratch = document.createElement('canvas')
   back = document.createElement('canvas')
   backShown?: HTMLCanvasElement
   buffer = new T.WebGLRenderTarget(2, 2, { samples: 4 })
@@ -201,7 +203,10 @@ export class Stage {
     this.grid.position.set(x, floor - 0.08, z)
     this.grid.material.uniforms.size.value = size
     this.grid.material.uniforms.anchor.value.set(x, z)
-    this.shadow.visible = w.shadow
+    this.shadow.visible = w.shadow && w.ground !== false
+    this.lights.color.set(w.ambientColor ?? '#fffaff')
+    this.lights.groundColor.set(w.groundColor ?? '#d7e4ff')
+    this.shadow.material.color.set(w.groundColor ?? '#ffffff')
     this.shadow.position.set(x, floor - 0.04, z)
     this.shadow.scale.set(size * 0.83, size * 0.56, 1)
     this.lights.intensity = w.ambient * 0.021
@@ -241,14 +246,28 @@ export class Stage {
       dest.height = height
     }
     const sky = p.world
-    const key = [width, height, sky.top, sky.bottom, sky.clouds, sky.sky].join(':')
+    const key = [
+      width,
+      height,
+      sky.top,
+      sky.bottom,
+      sky.clouds,
+      sky.sky,
+      sky.angle,
+      sky.bgScale,
+      sky.bgX,
+      sky.bgY,
+      sky.scenery,
+      sky.rays,
+    ].join(':')
     if (key !== this.lastBG || !this.bg || (sky.sky === 'image' && this.image !== this.lastPhoto)) {
       this.bg = backdrop(width, height, sky, this.image)
       this.lastBG = key
       this.lastPhoto = this.image
     }
     this.lens(p.camera, width, height, framing)
-    this.illuminate(sky, helpers, anchor)
+    this.illuminate(sky, helpers && !hasFinish(p.photo), anchor)
+    this.model.expression(p.face)
     const r = this.renderer
     if (r.domElement.width !== width || r.domElement.height !== height) r.setSize(width, height, false)
     if (p.camera.lens !== 0) {
@@ -283,7 +302,17 @@ export class Stage {
       this.quad.material.uniforms.overscan.value = margin
       r.render(this.quad, this.quadCam)
     } else r.render(this.scene, this.cam)
-    if (offscreen) {
+    const finish = p.photo
+    if (!offscreen) this.canvas.style.opacity = hasFinish(finish) ? '0' : ''
+    if (hasFinish(finish)) {
+      const surface = offscreen ? dest : this.back
+      if (surface.width !== width || surface.height !== height) {
+        surface.width = width
+        surface.height = height
+      }
+      finishFrame(surface, this.bg, r.domElement, finish, this.scratch)
+      if (!offscreen) this.backShown = undefined
+    } else if (offscreen) {
       const ctx = dest.getContext('2d')!
       ctx.clearRect(0, 0, width, height)
       ctx.drawImage(this.bg, 0, 0)

@@ -1,3 +1,6 @@
+import { validRender, validRatio } from './renderData.ts'
+import { validRecipe } from './deliveryData.ts'
+import { validStyles, mounts, slots } from './styleData.ts'
 import type { Project, CameraState, Framing } from './project.ts'
 import { faces, newIdentity, exportSizes, frameRates } from './project.ts'
 import { credit, encodeFile, headerFor, readHeader, validIdentity, validOrigins } from './provenance.ts'
@@ -87,6 +90,9 @@ export function checkProject(value: unknown): Project {
       )
   }
   checkOutput(p.output)
+  check(validRender(p.render), '渲染设置')
+  check(validRecipe(p.delivery), '套图设置')
+  check(validStyles(p), '摄影效果或表情')
   check(
     label(p.pose) &&
       typeof p.slim === 'boolean' &&
@@ -130,6 +136,24 @@ export function checkProject(value: unknown): Project {
       [n.hidden, n.locked].every((x) => typeof x === 'boolean') && (!n.role || id(n.role)),
       '部件属性',
     )
+    check(
+      (n.setPiece === undefined || ['set', 'prop'].includes(n.setPiece)) &&
+        (n.emission === undefined || num(n.emission, 0, 250)) &&
+        (n.lamp === undefined ||
+          (n.lamp && hex(n.lamp.color) && num(n.lamp.power, 0, 4000) && num(n.lamp.distance, 1, 500))),
+      '场景与光源',
+    )
+    check(
+      (n.bend === undefined || num(n.bend, 0, 155)) &&
+        (n.mount === undefined || (Number.isInteger(n.mount) && num(n.mount, 0, mounts.length - 1))) &&
+        (n.linked === undefined || typeof n.linked === 'boolean') &&
+        (n.wear === undefined ||
+          (n.wear &&
+            slots.includes(n.wear.slot) &&
+            id(n.wear.choice) &&
+            (n.wear.grip === undefined || typeof n.wear.grip === 'boolean'))),
+      '关节与配件',
+    )
     check(n.origins === undefined || validOrigins(n.origins), '模型来源')
     check(n.faces && typeof n.faces === 'object' && !Array.isArray(n.faces), '方块面')
     for (const [name, f] of Object.entries(n.faces)) {
@@ -159,6 +183,7 @@ export function checkProject(value: unknown): Project {
   if (p.still) check(id(p.still.id) && num(p.still.time, 0, 600), '定格位置')
   const c = p.camera,
     w = p.world
+  check(p.parts.filter((n) => n.lamp).length <= 8, '局部灯超过 8 盏')
   const validCamera = (c: CameraState) =>
     c &&
     ['perspective', 'ortho'].includes(c.kind) &&
@@ -170,7 +195,7 @@ export function checkProject(value: unknown): Project {
     num(c.pitch, -89, 89) &&
     num(c.yaw, -180, 180) &&
     num(c.roll, -180, 180) &&
-    ['自由', '1:1', '16:9', '3:4', '9:16'].includes(c.frame)
+    validRatio(c.frame)
   check(validCamera(c), '镜头')
   if (p.shots)
     check(
@@ -183,7 +208,7 @@ export function checkProject(value: unknown): Project {
     )
   check(
     w &&
-      ['sky', 'gradient', 'solid', 'image', 'clear'].includes(w.sky) &&
+      ['sky', 'gradient', 'solid', 'image', 'clear', 'pixels', 'rays', 'radial'].includes(w.sky) &&
       [w.grid, w.shadow, w.clouds].every((x) => typeof x === 'boolean') &&
       hex(w.top) &&
       hex(w.bottom) &&
@@ -191,7 +216,7 @@ export function checkProject(value: unknown): Project {
       num(w.intensity, 0, 250) &&
       num(w.ambient, 0, 200) &&
       num(w.azimuth, -180, 180) &&
-      num(w.altitude, 0, 90),
+      num(w.altitude, -90, 90),
     '环境',
   )
   if (w.background) pngSize(w.background)
@@ -262,6 +287,10 @@ function content(p: Project) {
     pose,
     slim,
     ...(relief !== undefined ? { relief } : {}),
+    ...(p.render ? { render: p.render } : {}),
+    ...(p.delivery ? { delivery: p.delivery } : {}),
+    ...(p.photo ? { photo: p.photo } : {}),
+    ...(p.face ? { face: p.face } : {}),
     ...(p.output ? { output: p.output } : {}),
     camera,
     ...(framing ? { framing } : {}),
@@ -351,7 +380,7 @@ export class History {
   }
 }
 let database: Promise<IDBDatabase> | undefined
-function openDB() {
+export function openDB() {
   if (!database)
     database = new Promise((resolve, reject) => {
       const req = indexedDB.open('mccag-3d', 1)

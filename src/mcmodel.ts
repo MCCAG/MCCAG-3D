@@ -1,3 +1,4 @@
+import { toLocal } from './accessory.ts'
 import { blank, sub, uid, transform } from './project.ts'
 import type { Part, Project, Texture, FaceMap, Clip } from './project.ts'
 import { checkProject, fileLimit } from './storage.ts'
@@ -43,6 +44,15 @@ function copyPart(n: Part, frame?: Sample): Part {
     color,
     faces,
     ...(role ? { role } : {}),
+    ...(n.setPiece ? { setPiece: n.setPiece } : {}),
+    ...(n.lamp ? { lamp: { color: n.lamp.color, power: n.lamp.power, distance: n.lamp.distance } } : {}),
+    ...(n.emission !== undefined ? { emission: n.emission } : {}),
+    ...(n.mount !== undefined ? { mount: n.mount } : {}),
+    ...(n.bend !== undefined ? { bend: n.bend } : {}),
+    ...(n.linked !== undefined ? { linked: n.linked } : {}),
+    ...(n.wear
+      ? { wear: { slot: n.wear.slot, choice: n.wear.choice, ...(n.wear.grip ? { grip: true } : {}) } }
+      : {}),
     ...(origins?.length ? { origins: uniqueSources(origins) } : {}),
     ...(frame ? samplePart(n, frame.clip, frame.time) : transform(n)),
   }
@@ -88,7 +98,8 @@ export function modelData(p: Project, selection?: string[], frame?: Sample): Mod
     for (const root of parts.filter((n) => ids.has(n.id))) {
       let parent = root.parent ? byId.get(root.parent) : undefined
       if (same) {
-        if (parent?.role === 'head') root.pos = sub(root.pos, [0, 8, 0])
+        if (root.mount !== undefined && root.parent) toLocal(root, root.mount)
+        else if (parent?.role === 'head') root.pos = sub(root.pos, [0, 8, 0])
         root.parent = null
       }
       while (parent) {

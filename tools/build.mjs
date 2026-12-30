@@ -35,7 +35,7 @@ async function compile() {
   const html = await read('src/index.html')
   const css = (
     await Promise.all(
-      ['style', 'editor', 'dialogs', 'context'].map((name) => read('src/' + name + '.css')),
+      ['style', 'editor', 'dialogs', 'context', 'studio4'].map((name) => read('src/' + name + '.css')),
     )
   ).join('\n')
   const name = 'studio-' + token(code) + '.js',
@@ -47,7 +47,9 @@ async function compile() {
     await Promise.all(
       [
         'NOTICE.md',
+        'public/Equipment-NOTICE.txt',
         'node_modules/three/LICENSE',
+        'node_modules/fflate/LICENSE',
         'node_modules/lucide/LICENSE',
         'src/vendor/gifenc.LICENSE.txt',
         'LICENSE',
@@ -60,16 +62,27 @@ async function compile() {
   files.set(sheet, css)
   files.set('NOTICE.txt', notices)
   for (const key of ['Logo.png', 'Font.ttf']) files.set(key, await readFile('public/' + key))
+  const optional = ['Equipment.png', 'EquipmentIcons.png', 'Items.png', 'wardrobe.webp']
+  for (const key of optional) files.set(key, await readFile('public/' + key))
   for (const [key, val] of files) await writeFile('dist/' + key, val)
   // Only retire hashed build outputs produced by this tool.
   for (const key of await readdir('dist')) {
     if (/^studio-[a-f0-9]{12}\.(css|js)$/.test(key) && !files.has(key)) await unlink('dist/' + key)
   }
   const font = await media('Font.ttf', 'font/ttf')
+  let offlineCode = code
+  for (const key of optional)
+    offlineCode = offlineCode.replaceAll(
+      './' + key,
+      await media(key, key.endsWith('.webp') ? 'image/webp' : 'image/png'),
+    )
   const offline = html
     .replaceAll('./Logo.png', await media('Logo.png'))
     .replace('<!--style-->', () => '<style>' + css.replaceAll('./Font.ttf', font) + '</style>')
-    .replace('<!--app-->', () => '<script>' + code.replace(/<\/script/gi, '<\\/script') + '</script>')
+    .replace(
+      '<!--app-->',
+      () => '<script>' + offlineCode.replace(/<\/script/gi, '<\\/script') + '</script>',
+    )
     .replace(
       '</body>',
       () =>
@@ -80,7 +93,8 @@ async function compile() {
   await writeFile('release/MCCAG-3D.html', offline)
   await writeFile('release/星翼王冠.bbmodel', accessory)
   const transfer = [...files.entries()].reduce(
-    (sum, [key, data]) => sum + (key === 'NOTICE.txt' ? 0 : gzipSync(data).length),
+    (sum, [key, data]) =>
+      sum + (key === 'NOTICE.txt' || optional.includes(key) ? 0 : gzipSync(data).length),
     0,
   )
   console.log(

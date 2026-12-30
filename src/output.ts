@@ -2,8 +2,7 @@ import { drawSheet } from './sheet.ts'
 import { exportSizes, frameRates } from './project.ts'
 import type { OutputSettings } from './project.ts'
 import { hasMotion } from './cameraMotion.ts'
-import { samplePart } from './actions.ts'
-import { place } from './mesh.ts'
+import { syncScene } from './capture.ts'
 import { captureWorkspace, session as s } from './session.ts'
 import { $, button, showDialog, esc, notify } from './ui.ts'
 import { projectJSON, saveFile, safeName } from './storage.ts'
@@ -35,7 +34,7 @@ export async function saveTexture(a: Studio) {
   if (!tile) throw Error('请先选择纹理')
   saveFile(await png(tile.canvas), safeName(tile.meta.name.replace(/\.png$/i, '')) + '.png')
 }
-function png(canvas: HTMLCanvasElement) {
+export function png(canvas: HTMLCanvasElement) {
   return new Promise<Blob>((resolve, reject) =>
     canvas.toBlob((b) => (b ? resolve(b) : reject(Error('编码图片失败，请降低尺寸'))), 'image/png'),
   )
@@ -92,6 +91,7 @@ export function exportDialog(a: Studio) {
   </div>
  </div>
  <p class="dim" id="lengthInfo"></p>
+ <div class="buttons4 space-top">${button('x:render', '渲染图片', 'ImageDown', 'secondary')}${button('x:bundle', '成套出图', 'Boxes', 'secondary')}${button('x:batch', '批量交付', 'Layers', 'outline')}${button('x:templates', '我的模板', 'Bookmark', 'outline')}</div>
  <div class="exportButtons">${button('download', '下载作品', 'Download', 'primary full')}${button('cancelOutput', '取消导出', 'X', 'outline full', '', 'hidden')}</div>
  <div class="save-options">${button('save', '工程 .mccag3d', 'Save', 'secondary') + button('modelExport', '模型 .mcmodel', 'FileBox', 'secondary') + button('saveBB', '导出 .bbmodel', 'Box', 'outline')}</div>
  <p class="dim">工程会保留场景、动画和工作区。模型可单独分享角色或配件。</p>`,
@@ -115,6 +115,7 @@ export function exportDialog(a: Studio) {
     const el = $<HTMLCanvasElement>('thumbOut')
     const transparent = $<HTMLInputElement>('alpha').checked
     const project = structuredClone(a.p)
+    if (s.mode !== 'photo') delete project.photo
     if (transparent) project.world.sky = 'clear'
     else if (project.world.sky === 'clear') project.world.sky = 'gradient'
     a.gizmo.group.visible = false
@@ -166,6 +167,7 @@ export async function download(a: Studio) {
   const file = safeName(a.p.name),
     p = structuredClone(a.p),
     modal = $<HTMLDialogElement>('modal')
+  if (s.mode !== 'photo') delete p.photo
   if (alpha) p.world.sky = 'clear'
   else if (p.world.sky === 'clear') p.world.sky = 'gradient'
   const label = modal.querySelector<HTMLElement>('[data-act=download] span')!
@@ -196,10 +198,7 @@ export async function download(a: Studio) {
           return
         }
         const time = (frame / frames) * a.clip.duration
-        for (const n of p.parts) {
-          const obj = a.stage.model.nodes.get(n.id)
-          if (obj) place(obj, samplePart(n, a.clip, time))
-        }
+        syncScene(a.stage, p, a.clip, time)
         render(time)
         const data = ctx.getImageData(0, 0, w, h).data
         const palette = quantize(data, alpha ? 255 : 256)

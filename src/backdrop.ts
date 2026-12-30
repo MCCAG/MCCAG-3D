@@ -1,3 +1,4 @@
+import { patternTile, patterns } from './mccag/index.js'
 import type { World } from './project.ts'
 
 /** A low-resolution sky keeps the horizon aligned to the skin's pixel art. */
@@ -7,15 +8,49 @@ export function backdrop(w: number, h: number, world: World, photo?: CanvasImage
   sky.height = h
   const ctx = sky.getContext('2d')!
   if (world.sky === 'clear') return sky
-  if (world.sky === 'image' && photo) {
-    const image = photo as HTMLImageElement
-    const scale = Math.max(w / image.width, h / image.height)
+  if ((world.sky === 'image' && photo) || world.sky === 'pixels') {
+    const image =
+      world.sky === 'pixels' ? patternTile(patterns[world.scenery ?? 0]) : (photo as HTMLImageElement)
+    const scale = (Math.max(w / image.width, h / image.height) * (world.bgScale ?? 100)) / 100
     const W = image.width * scale,
       H = image.height * scale
-    ctx.drawImage(image, (w - W) / 2, (h - H) / 2, W, H)
+    ctx.imageSmoothingEnabled = world.sky !== 'pixels'
+    ctx.translate(w * (0.5 + (world.bgX ?? 0) / 100), h * (0.5 + (world.bgY ?? 0) / 100))
+    ctx.rotate(((world.angle ?? 0) * Math.PI) / 180)
+    ctx.drawImage(image, -W / 2, -H / 2, W, H)
     return sky
   }
-  const grad = ctx.createLinearGradient(0, 0, 0, h)
+  const a = ((world.angle ?? 0) * Math.PI) / 180
+  if (world.sky === 'rays') {
+    ctx.fillStyle = world.top
+    ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = world.bottom
+    ctx.translate(w * (0.5 + (world.bgX ?? 0) / 100), h * (0.5 + (world.bgY ?? 0) / 100))
+    ctx.rotate(a)
+    const count = world.rays ?? 16
+    for (let i = 0; i < count; i++) {
+      ctx.beginPath()
+      ctx.moveTo(0, 0)
+      ctx.arc(0, 0, 2 * Math.hypot(w, h), 0, Math.PI / count)
+      ctx.fill()
+      ctx.rotate((2 * Math.PI) / count)
+    }
+    return sky
+  }
+  const dx = Math.sin(a),
+    dy = Math.cos(a),
+    l = 0.5 * (w * Math.abs(dx) + h * Math.abs(dy))
+  const grad =
+    world.sky === 'radial'
+      ? ctx.createRadialGradient(
+          w * (0.5 + (world.bgX ?? 0) / 100),
+          h * (0.5 + (world.bgY ?? 0) / 100),
+          0,
+          w / 2,
+          h / 2,
+          (Math.hypot(w, h) * 0.5 * (world.bgScale ?? 100)) / 100,
+        )
+      : ctx.createLinearGradient(w / 2 - dx * l, h / 2 - dy * l, w / 2 + dx * l, h / 2 + dy * l)
   grad.addColorStop(0, world.top)
   if (world.sky === 'sky') grad.addColorStop(0.72, '#e2f1ff')
   grad.addColorStop(1, world.sky === 'solid' ? world.top : world.bottom)

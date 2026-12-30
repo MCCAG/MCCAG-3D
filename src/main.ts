@@ -1,6 +1,9 @@
+import { installGestures } from './gestures.ts'
+import { watchShift } from './mountInput.ts'
 import { Studio, failure } from './studio.ts'
 import { command } from './commands.ts'
-import { importUserFiles, listenFiles } from './files.ts'
+import { listenFiles } from './files.ts'
+import { smartDrop } from './drop.ts'
 import { mapping } from './uv.ts'
 import { pointer } from './pointer.ts'
 import { timelineInput } from './timelineInput.ts'
@@ -133,11 +136,14 @@ async function main() {
   window.addEventListener('pagehide', () => {
     if (a.saving) void a.persistNow()
   })
+  installGestures(a)
+  watchShift()
   listenFiles(a)
   mapping(a)
   timelineInput(a)
   const context = installContext(a)
-  pointer(a, (files) => importUserFiles(a, files), context)
+  pointer(a, (files, mount, shift) => smartDrop(a, files, mount, shift), context)
+  if (location.hash === '#avatar') act('x:avatar')
   a.stage.canvas.addEventListener('webglcontextrestored', () => {
     a.invalidate()
     notify('已恢复 3D 预览')

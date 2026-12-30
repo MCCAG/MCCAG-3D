@@ -1,3 +1,7 @@
+import { updateHeld, worn } from './gear.ts'
+import { mountRig, rigOf } from './avatar.ts'
+import { roles } from './project.ts'
+import { editFace, editStyle } from './styleData.ts'
 import { defaultTransform, pivot } from './actions.ts'
 import { editingCamera, session as s } from './session.ts'
 import { clamp, round, zero } from './project.ts'
@@ -33,7 +37,7 @@ export function setField(a: Studio, el: HTMLInputElement | HTMLSelectElement, fi
   const p = a.p
   const type = el.type
   if (type === 'number' && !finish) return
-  if ((type === 'text' || el instanceof HTMLSelectElement) && !finish) return
+  if ((type === 'text' || el instanceof HTMLSelectElement) && !finish && !key.startsWith('ph.')) return
   const value = el.value
   if (type === 'number' && (value.trim() === '' || !Number.isFinite(Number(value)))) {
     a.props(true)
@@ -111,7 +115,27 @@ export function setField(a: Studio, el: HTMLInputElement | HTMLSelectElement, fi
   const [group, k, axis] = key.split('.')
   let build = false,
     refresh = false
-  if (group === 'c') {
+  if (group === 'ph' || group === 'face') {
+    const target = group === 'ph' ? editStyle(p) : editFace(p)
+    if (Object.hasOwn(target, k)) Reflect.set(target, k, fieldValue)
+    if (k === 'onlyHead' || k === 'faceManual') refresh = true
+    if (group === 'face') {
+      a.stage.model.overlay.clear()
+      refresh = true
+    }
+  } else if (group === 'joint') {
+    const n = p.parts.find((t) => t.id === k)
+    if (n && !n.locked) {
+      const o = rigOf(p),
+        id = k as (typeof roles)[number]
+      if (axis === 'scale') o[`${id}Scale`] = num
+      else if (axis === 'bend' && id !== 'body' && id !== 'head') o[id][3] = num
+      else o[id][Number(axis)] = num * [-1, 1, -1][Number(axis)]
+      mountRig(p, o)
+      p.pose = ''
+      delete p.still
+    }
+  } else if (group === 'c') {
     a.changeCamera((camera) => setKey(camera, k as keyof CameraState, fieldValue))
     if (editingCamera()) refresh = true
     if (k === 'fov' || k === 'lens') {
@@ -119,16 +143,29 @@ export function setField(a: Studio, el: HTMLInputElement | HTMLSelectElement, fi
       refresh = true
     }
   } else if (group === 'w') {
-    setKey(p.world, k as keyof World, fieldValue)
+    if (['angle', 'rays', 'bgScale', 'bgX', 'bgY', 'ambientColor', 'groundColor', 'ground'].includes(k))
+      Reflect.set(p.world, k, fieldValue)
+    else setKey(p.world, k as keyof World, fieldValue)
     if (k === 'grid') tools(p, a.viewport.camera, !!a.freeView)
     if (['top', 'bottom'].includes(k) && ['image', 'clear'].includes(p.world.sky))
       p.world.sky = 'gradient'
+  } else if (group === 'held') {
+    const item = worn(p, k)
+    if (item) updateHeld(item, axis, fieldValue as boolean | number)
+    left(p)
+  } else if (key === 'coat4') {
+    for (const n of p.parts)
+      if (n.role?.endsWith('-outer') && n.role !== 'head-outer' && !n.role.includes('_'))
+        n.hidden = !fieldValue
+    left(p)
+    refresh = true
   } else if (key === 'relief') {
     p.relief = Boolean(fieldValue)
     a.stage.model.reliefEnabled = p.relief
     build = true
   } else if (key === 'outer') {
-    for (const n of p.parts) if (n.role?.endsWith('-outer')) n.hidden = !fieldValue
+    for (const n of p.parts)
+      if (n.role?.endsWith('-outer') && !n.role.includes('_')) n.hidden = !fieldValue
     left(p)
     refresh = true
   } else if (key === 'duration') {
@@ -151,8 +188,21 @@ export function setField(a: Studio, el: HTMLInputElement | HTMLSelectElement, fi
       n.name = value.trim() || '未命名部件'
       left(p)
       refresh = true
+    } else if (group === 'lamp' && n.lamp) {
+      if (k === 'color') n.lamp.color = value
+      else if (k === 'power' || k === 'distance') n.lamp[k] = num
+      const light = a.stage.model.nodes.get(n.id)?.getObjectByName('局部灯')
+      if (light && 'intensity' in light) {
+        const point = light as import('three').PointLight
+        point.color.set(n.lamp.color)
+        point.intensity = n.lamp.power
+        point.distance = n.lamp.distance
+      }
     } else if (group === 'n') {
-      if (k === 'inflate' || k === 'color') {
+      if (k === 'emission') {
+        n.emission = num
+        build = true
+      } else if (k === 'inflate' || k === 'color') {
         if (k === 'inflate') n.inflate = num
         else n.color = value
         build = true

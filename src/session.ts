@@ -15,6 +15,9 @@ export type Tool =
   | 'rubber'
   | 'fill'
   | 'pick'
+  | 'grab'
+  | 'region'
+  | 'arrange'
 export const session = {
   mode: 'photo' as Mode,
   tool: 'orbit' as Tool,
@@ -68,7 +71,7 @@ export function captureWorkspace(p: Project) {
 export type Workspace = ReturnType<typeof captureWorkspace>
 const toolsByMode: Record<Mode, Tool[]> = {
   photo: ['orbit', 'pan', 'zoom'],
-  model: ['select', 'move', 'rotate', 'scale', 'pivot'],
+  model: ['select', 'move', 'rotate', 'scale', 'pivot', 'arrange'],
   paint: ['pen', 'rubber', 'fill', 'pick'],
   animate: ['rotate', 'move', 'scale', 'select'],
 }
@@ -83,7 +86,7 @@ export function restoreWorkspace(p: Project, state: unknown) {
   s.track = w.track === 'camera' ? 'camera' : 'parts'
   const available = editingCamera() ? toolsByMode.photo : toolsByMode[w.mode]
   s.tool = available.includes(w.tool) ? w.tool : available[0]
-  s.tab = ['light', 'bg'].includes(w.tab) ? w.tab : 'camera'
+  s.tab = ['light', 'bg', 'avatar', 'fx', 'dress'].includes(w.tab) ? w.tab : 'camera'
   if (ids.has(w.selected)) s.selected = w.selected
   s.extra = s.mode === 'model' ? existing(w.extra) : new Set()
   s.extra.delete(s.selected)

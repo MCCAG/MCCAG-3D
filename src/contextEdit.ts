@@ -136,6 +136,8 @@ export function cameraItems(a: Studio): List {
         action('转一圈', 'RotateCw', run('motion:spin')),
       ]),
     'line',
+    action('镜头跟随', 'Focus', run('x:follow')),
+    action('循环与变速', 'RotateCw', run('x:loopFix')),
     action('上一镜头帧', 'SkipBack', run('prevKey'), '←'),
     action('下一镜头帧', 'SkipForward', run('nextKey'), '→'),
     action('切到部件动画', 'Boxes', run('track:parts')),
@@ -189,6 +191,8 @@ export function animationItems(a: Studio, target: Part | undefined, time: number
       ),
     editable && current && { ...action('删除关键帧', 'Trash2', run('deleteKey'), 'Del'), danger: true },
     'line',
+    target && action('镜头跟随此部件', 'Focus', run('x:follow')),
+    action('动作组合', 'WandSparkles', run('x:moves')),
     action('上一关键帧', 'SkipBack', run('prevKey'), '←'),
     action('下一关键帧', 'SkipForward', run('nextKey'), '→'),
     action('切到镜头动画', 'Camera', run('track:camera')),
@@ -211,7 +215,13 @@ export function colorAt(a: Studio, texture: string | undefined, u: number, v: nu
     ? '#' + [...data.slice(0, 3)].map((v) => v.toString(16).padStart(2, '0')).join('')
     : undefined
 }
-export function paintItems(a: Studio, color?: string, texture = s.texture): List {
+export function paintItems(a: Studio, color?: string, texture = s.texture, target?: Part): List {
+  const onPart = (action: string) => () => {
+    if (target) s.selected = target.id
+    if (color) s.ink = color
+    s.texture = texture
+    return command(a, action)
+  }
   const run = (key: string) => () => command(a, key)
   const use = (fn: () => void) => () => {
     fn()
@@ -230,6 +240,9 @@ export function paintItems(a: Studio, color?: string, texture = s.texture): List
     action('画笔', 'Pencil', run('tool:pen'), 'B'),
     action('橡皮擦', 'Eraser', run('tool:rubber'), 'E'),
     action('填充', 'PaintBucket', run('tool:fill'), 'G'),
+    action('局部换色', 'Palette', onPart('x:dye')),
+    action('检查接缝', 'Scan', onPart('x:seams')),
+    action('改稿对照', 'FlipHorizontal2', run('x:compare')),
     more(
       '笔刷大小',
       'Brush',

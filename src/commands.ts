@@ -1,3 +1,6 @@
+import { autoFrame } from './avatar.ts'
+import { hasSet } from './sceneGraph.ts'
+import { extra } from './extra.ts'
 import { groupParts, selectionRoots, ungroup } from './grouping.ts'
 import { fitSpan } from './stage.ts'
 import { Box3, Vector3 } from 'three'
@@ -48,7 +51,12 @@ function focus(a: Studio, c: CameraState, part = false) {
 }
 function compose(a: Studio, c: CameraState, type: string) {
   const stage = a.stage
+  if (s.mode === 'photo' && a.p.photo && (type === 'full' || type === 'half')) a.p.photo.onlyHead = false
   a.syncModel()
+  if (s.mode === 'photo' && hasSet(a.p)) {
+    autoFrame(stage, a.p, type === 'full' ? 'full' : type === 'half' ? 'half' : 'face')
+    return
+  }
   stage.fit()
   c.zoom = 100
   c.x = 0
@@ -93,6 +101,7 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
     v = argv.join(':'),
     i = Number(v)
   if (action !== 'play' && s.playing) a.stop()
+  if (action === 'x') return extra(a, v, anchor)
   if (
     ![
       'download',
@@ -339,11 +348,20 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
         if (s.tab === 'light') {
           const { intensity, ambient, azimuth, altitude, lightColor, shadow } = defaults
           Object.assign(w, { intensity, ambient, azimuth, altitude, lightColor, shadow })
+          delete w.ambientColor
+          delete w.groundColor
+          delete w.ground
         }
         if (s.tab === 'bg') {
           const { sky, top, bottom, clouds } = defaults
           Object.assign(w, { sky, top, bottom, clouds })
           delete w.background
+          delete w.angle
+          delete w.bgScale
+          delete w.bgX
+          delete w.bgY
+          delete w.scenery
+          delete w.rays
         }
       })
       return
@@ -379,7 +397,7 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
           throw Error('请先解锁玩家部件')
         pose(p, i)
         a.syncModel()
-        a.stage.fit()
+        if (!hasSet(p)) a.stage.fit()
       })
       return
     case 'add':
@@ -456,6 +474,7 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
     }
     case 'skinReset':
     case 'arms': {
+      if ($('armsPreview0')) modal.close()
       const t = p.textures.find((t) => t.id === 'skin')
       const src = action === 'arms' && t ? t.src : defaultSkin
       const traits = await analyzeSkin(src)

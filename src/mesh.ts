@@ -1,3 +1,5 @@
+import { ExpressionLayer } from './faceLayer.ts'
+import { limbType, articulated, updateBends } from './joints.ts'
 import {
   BoxGeometry,
   CanvasTexture,
@@ -6,6 +8,7 @@ import {
   Group,
   Mesh,
   MeshLambertMaterial,
+  PointLight,
   NearestFilter,
   SRGBColorSpace,
 } from 'three'
@@ -41,6 +44,17 @@ export function place(group: Group, t: Transform) {
   group.scale.set(...t.scale)
 }
 export function setUV(box: BoxGeometry, n: Part, tiles: Map<string, PaintSurface>) {
+  if (box.parameters.heightSegments > 1) {
+    const flat = new BoxGeometry()
+    setUV(flat, n, tiles)
+    const bent = articulated(flat, [1, 1, 1])
+    const uv = box.getAttribute('uv')
+    uv.array.set(bent.getAttribute('uv').array)
+    uv.needsUpdate = true
+    flat.dispose()
+    bent.dispose()
+    return
+  }
   const uv = box.getAttribute('uv')
   faces.forEach((side, i) => {
     const f = n.faces[side]
@@ -70,6 +84,18 @@ export class Model {
   cubes = new Map<string, Mesh<BoxGeometry, MeshLambertMaterial[]>>()
   materials = new Map<string, MeshLambertMaterial>()
   walls: Mesh[] = []
+  overlay = new ExpressionLayer()
+  expression(face?: Project['face']) {
+    this.overlay.apply(this, face)
+  }
+  headOnly(parts: Part[]) {
+    if (!this.nodes.has('head')) return
+    for (const n of parts)
+      if ((n.parent === 'player' && n.id !== 'head') || (!n.parent && n.id !== 'player')) {
+        const group = this.nodes.get(n.id)
+        if (group) group.visible = false
+      }
+  }
   reliefEnabled = true
   generation = 0
   beforeRebuild?: () => void
@@ -89,14 +115,17 @@ export class Model {
     this.build(project.parts)
     return true
   }
-  material(color: string, id?: string, hidden = false) {
+  material(color: string, id?: string, hidden = false, emission = 0) {
     const tile = this.tiles.get(id || '')
-    const key = hidden ? 'hidden' : tile ? 'map:' + id : color
+    const key =
+      (hidden ? 'hidden' : tile ? 'map:' + id : color) + (emission ? '~' + emission + color : '')
     let mat = this.materials.get(key)
     if (!mat) {
       mat = new MeshLambertMaterial({
         map: tile?.texture || null,
         color: tile ? '#ffffff' : new Color(color),
+        emissive: emission ? new Color(color) : 0x000000,
+        emissiveIntensity: emission / 100,
         alphaTest: 0.26,
         visible: !hidden,
         side: DoubleSide,
@@ -107,6 +136,8 @@ export class Model {
   }
   build(parts: Part[]) {
     this.beforeRebuild?.()
+    this.overlay.clear()
+    const joints = new Set(parts.filter((n) => limbType(n)).map((n) => n.id))
     for (const wall of this.walls) wall.geometry.dispose()
     this.walls = []
     const skin = this.tiles.get('skin')
@@ -120,6 +151,7 @@ export class Model {
     this.materials.clear()
     this.nodes.clear()
     this.cubes.clear()
+    let lamps = 0
     for (const n of parts) {
       const group = new Group()
       this.nodes.set(n.id, group)
@@ -127,16 +159,26 @@ export class Model {
       group.name = n.name
       group.visible = !n.hidden
       place(group, n)
+      if (n.lamp && lamps++ < 8) {
+        const { color, power, distance } = n.lamp
+        const light = new PointLight(color, power, distance)
+        light.name = '局部灯'
+        group.add(light)
+      }
       if (n.kind === 'cube') {
         const size: V3 = vec((i) => Math.max(0.001, n.size[i] + n.inflate * 2))
         const box = new BoxGeometry(...size)
         setUV(box, n, this.tiles)
-        const materials = faces.map((s) => this.material(n.color, n.faces[s]?.texture, n.faces[s]?.off))
-        if (materials.every((m) => m === materials[0])) {
+        const materials = faces.map((s) =>
+          this.material(n.color, n.faces[s]?.texture, n.faces[s]?.off, n.emission),
+        )
+        const jointed = joints.has(n.parent || '') && !!(n.role || n.wear) && n.size[1] >= 6
+        if (!jointed && materials.every((m) => m === materials[0])) {
           box.clearGroups()
           box.addGroup(0, 36, 0)
         }
-        const mesh = new Mesh(box, materials)
+        const mesh = new Mesh(jointed ? articulated(box, size) : box, materials)
+        mesh.userData.jointed = jointed
         this.cubes.set(n.id, mesh)
         mesh.userData.id = n.id
         mesh.position.set(...n.center)
@@ -152,9 +194,11 @@ export class Model {
             mesh.add(wall)
           }
         }
+        if (jointed) box.dispose()
       }
     }
     for (const n of parts) (this.nodes.get(n.parent || '') || this.root).add(this.nodes.get(n.id)!)
+    updateBends(parts, this.cubes, this.nodes)
     this.root.updateMatrixWorld(true)
   }
   refresh(parts: Part[]) {
@@ -164,6 +208,7 @@ export class Model {
       place(group, n)
       group.visible = !n.hidden
     }
+    updateBends(parts, this.cubes, this.nodes)
     this.root.updateMatrixWorld(true)
   }
 }

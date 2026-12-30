@@ -1,3 +1,7 @@
+import { attachFaceEdit } from './faceLayer.ts'
+import { nearMount, finishSnap } from './mountInput.ts'
+import { queueThumbs } from './capture.ts'
+import { updateBends } from './joints.ts'
 import { find, keyframe, locked, pivot, samplePart } from './actions.ts'
 import { Stage } from './stage.ts'
 import { example, round, clamp } from './project.ts'
@@ -180,7 +184,9 @@ export class Studio {
     s.activeClip = 0
     s.time = 0
     s.playing = false
-    s.collapsed = new Set(this.p.parts.filter((n) => n.kind === 'group' && n.parent).map((n) => n.id))
+    s.collapsed = new Set(
+      this.p.parts.filter((n) => n.kind === 'group' && (n.parent || n.setPiece)).map((n) => n.id),
+    )
   }
   begin() {
     if (s.playing) this.stop()
@@ -300,8 +306,10 @@ export class Studio {
           obj.visible = !n.hidden
         }
       }
+      updateBends(this.p.parts, model.cubes, model.nodes)
       model.root.updateMatrixWorld(true)
     } else model.refresh(this.p.parts)
+    if (s.mode === 'photo' && this.p.photo?.onlyHead) model.headOnly(this.p.parts)
   }
   layout() {
     if (s.activeClip >= this.p.clips.length) s.activeClip = 0
@@ -323,13 +331,15 @@ export class Studio {
     } else $('bottom').innerHTML = s.mode === 'animate' ? timeline(this.p) : paintBar()
     this.gizmo.configure(this.p)
     this.stage.canvas.style.cursor =
-      s.mode === 'paint'
+      s.mode === 'paint' || s.tool === 'region'
         ? 'crosshair'
-        : s.tool === 'zoom'
-          ? 'zoom-in'
-          : s.tool === 'orbit' || s.tool === 'pan'
-            ? 'grab'
-            : 'default'
+        : s.tool === 'grab' || s.tool === 'arrange'
+          ? 'grab'
+          : s.tool === 'zoom'
+            ? 'zoom-in'
+            : s.tool === 'orbit' || s.tool === 'pan'
+              ? 'grab'
+              : 'default'
     this.invalidate()
   }
   props(keep = false) {
@@ -344,6 +354,10 @@ export class Studio {
             : modelPanel(this.p)
     const target = $('properties').querySelector('.propScroll')
     if (keep && target) target.scrollTop = scroll
+    if (s.mode === 'photo') {
+      queueThumbs(this.p, $('properties'))
+      attachFaceEdit(this)
+    }
     if (s.mode === 'paint') drawAtlas(this.p, this.stage)
     if (s.mode === 'model') drawMap(this)
   }
@@ -372,13 +386,24 @@ export class Studio {
     this.lastRatio = w / h
     frame.style.width = w + 'px'
     frame.style.height = h + 'px'
-    const ratio = Math.min(window.devicePixelRatio || 1, 2, 2048 / Math.max(w, h))
+    const quality = s.mode === 'photo' ? (this.p.photo?.quality ?? 1) : 1
+    const ratio = Math.min(
+      (window.devicePixelRatio || 1) * [0.65, 1, 1.6][quality],
+      2,
+      (quality === 0 ? 900 : 2048) / Math.max(w, h),
+    )
     const preview = animate
-      ? { ...this.p, camera: editingCamera() || s.playing ? camera : { ...camera, lens: 0 } }
+      ? {
+          ...this.p,
+          photo: undefined,
+          camera: editingCamera() || s.playing ? camera : { ...camera, lens: 0 },
+        }
       : s.mode === 'photo'
         ? this.p
         : {
             ...this.p,
+            photo: undefined,
+            face: s.mode === 'paint' ? undefined : this.p.face,
             camera: { ...camera, lens: 0, zoom: camera.zoom * (s.mode === 'paint' ? 0.94 : 0.87) },
           }
     const framing = animate ? view.framing : undefined
@@ -446,10 +471,16 @@ export class Studio {
       delete this.p.still
     }
     this.syncModel()
+    nearMount(this)
     updateVectors(this.active)
     this.invalidate()
   }
   finishHandle() {
+    if (finishSnap(this)) {
+      this.finish()
+      this.layout()
+      return
+    }
     this.gizmo.configure(this.p)
     this.finish()
     this.props(true)

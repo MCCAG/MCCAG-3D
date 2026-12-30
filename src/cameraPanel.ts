@@ -39,7 +39,7 @@ export function animationPanel(p: Project, view: CameraView) {
         : ''
     }
     <p class="dim">调整相机自动打帧，拖动绿色菱形可改时间。画幅对整个片段生效。</p>
-    ${presets}
+    ${presets}<div class="opt-grid space-top">${button('x:follow', '镜头跟随', 'Focus')}${button('x:loopFix', '循环变速', 'RotateCw')}</div>
   </section>
   ${cameraControls(p, view.camera, true)}
   ${clipControls(p)}</div>`
