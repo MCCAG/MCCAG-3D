@@ -1,0 +1,71 @@
+import {Studio,failure} from './studio.ts'
+import {command} from './commands.ts'
+import {importUserFiles,listenFiles} from './files.ts'
+import {pointer} from './pointer.ts'
+import {session as s} from './session.ts'
+import {$,notify} from './ui.ts'
+import {setField} from './fields.ts'
+import {cancelOutput} from './output.ts'
+
+async function main(){
+ const a=new Studio()
+ await a.start()
+ const act=(key:string,el?:HTMLElement)=>{void command(a,key,el).catch(e=>a.recover(e))}
+ const modal=$<HTMLDialogElement>('modal')
+ const menu=$('menu')
+ document.addEventListener('click',e=>{
+  const target=e.target as Element
+  const b=target.closest<HTMLElement>('[data-act]')
+  const opened=!menu.hidden
+  menu.hidden=true
+  if(!b||b.hasAttribute('disabled'))return
+  const key=b.dataset.act!
+  if(opened&&['files','add','view'].includes(key)&&!menu.contains(b))return
+  act(key,b)
+ })
+ document.addEventListener('submit',e=>{e.preventDefault();if((e.target as HTMLElement).id==='renameForm')act('confirmName')})
+ modal.addEventListener('cancel',e=>{if(a.exporting){e.preventDefault();cancelOutput()}})
+ modal.addEventListener('click',e=>{
+  if(e.target!==modal||a.exporting)return
+  const b=modal.getBoundingClientRect()
+  if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)modal.close()
+ })
+ for(const event of ['input','change'])document.addEventListener(event,e=>{
+  const el=e.target
+  if(!(el instanceof HTMLInputElement||el instanceof HTMLSelectElement)||!el.dataset.field)return
+  try{setField(a,el,event==='change')}catch(err){void a.recover(err)}
+ })
+ document.addEventListener('keydown',e=>{
+  if(modal.open||a.exporting)return
+  if(e.key==='Escape'){
+   if(!menu.hidden){menu.hidden=true;return}
+   if(document.body.classList.contains('focus'))act('focus')
+   else if(s.playing)a.stop()
+   return
+  }
+  if((e.target as Element).closest('input,select,textarea,[contenteditable]')){
+   if(e.key==='Enter')(e.target as HTMLElement).blur()
+   return
+  }
+  const key=e.key.toLowerCase()
+  if(key===' '){a.space=true;if(s.mode==='paint'){e.preventDefault();return}}
+  if(e.repeat)return
+  const common:Record<string,string>={'?':'help',tab:'focus',f:'fit'}
+  const modify:Record<string,string>={v:'tool:select',w:'tool:move',e:'tool:rotate',r:'tool:scale'}
+  const modes:Record<string,Record<string,string>>={
+   model:{...modify,p:'tool:pivot',n:'newCube',delete:'remove'},
+   animate:{...modify,k:'key',' ':'play',delete:'deleteKey',arrowleft:'prevKey',arrowright:'nextKey'},
+   photo:{},paint:{b:'tool:pen',e:'tool:rubber',g:'tool:fill',i:'tool:pick'}
+  }
+  const meta:Record<string,string>={z:e.shiftKey?'redo':'undo',y:'redo',d:'duplicate',s:'save',o:'open'}
+  const action=e.ctrlKey||e.metaKey?meta[key]:common[key]||modes[s.mode][key]
+  if(action){e.preventDefault();act(action)}
+ })
+ window.addEventListener('keyup',e=>{if(e.key===' ')a.space=false})
+ window.addEventListener('blur',()=>a.space=false)
+ document.addEventListener('visibilitychange',()=>{if(document.hidden&&a.saving)void a.persistNow()})
+ window.addEventListener('pagehide',()=>{if(a.saving)void a.persistNow()})
+ listenFiles(a);pointer(a,files=>importUserFiles(a,files))
+ a.stage.canvas.addEventListener('webglcontextrestored',()=>{a.invalidate();notify('已恢复 3D 预览')})
+}
+main().catch(failure)

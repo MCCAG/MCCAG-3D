@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#5392ef">
+<meta name="description" content="为 Minecraft 皮肤创作者准备的 3D 工作室。在浏览器里建模、绘制贴图、制作动画，调整镜头与光影，导出作品。">
+<title>MCCAG 3D · 皮肤创作工作室</title>
+<link rel="icon" href="./Logo.png">
+<!--style-->
+</head>
+<body>
+<header id="header">
+  <div class="identity"><img src="./Logo.png" alt="" width="40" height="40"><h1>MCCAG <span>3D</span></h1><i class="line"></i><button id="fileMenu" data-act="files" title="工程文件"></button></div>
+  <nav id="modes" aria-label="工作区"></nav>
+  <div id="actions"></div>
+</header>
+<main id="workspace">
+ <aside id="objects" class="panel" aria-label="场景模型"></aside>
+ <section id="center">
+  <div id="viewport">
+   <div id="frame"><canvas id="scene" aria-label="3D 工作区" tabindex="0"></canvas><div id="guides"></div></div>
+   <div id="tools"></div>
+   <div id="cube"></div>
+   <div id="corner"></div>
+   <div id="hints"></div>
+   <div id="drop" hidden>松开文件，导入到工作室</div>
+  </div>
+  <div id="bottom" class="panel"></div>
+ </section>
+ <aside id="properties" class="panel" aria-label="编辑属性"></aside>
+</main>
+<div id="menu" class="panel" hidden></div>
+<dialog id="modal"></dialog>
+<div id="toast" role="status" hidden></div>
+<input type="file" id="input" hidden>
+<noscript>请在浏览器中启用 JavaScript。</noscript>
+<!--app-->
+</body></html>

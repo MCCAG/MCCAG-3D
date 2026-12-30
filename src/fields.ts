@@ -1,0 +1,119 @@
+import { find,defaultTransform,pivot } from './actions.ts'
+import { session as s } from './session.ts'
+import { clamp,round,zero } from './project.ts'
+import type { V3, World,CameraState } from './project.ts'
+import type { Studio } from './studio.ts'
+import { $, notify } from './ui.ts'
+import { timeline } from './panels.ts'
+import { left, tools,film } from './view.ts'
+
+type Numeric='pos'|'rot'|'scale'|'size'|'center'
+export const axes=['pos','rot','scale','size','center'] as const
+function setKey<T extends object>(target:T,key:keyof T,value:unknown){
+ if(Object.hasOwn(target,key))target[key]=value as T[keyof T]
+}
+export function resetVector(a:Studio,k:Numeric){
+ const n=a.editable,t=a.active!
+ if(k==='size')n.size=[4,4,4]
+ else if(k==='center')n.center=zero()
+ else{
+  const defaults=defaultTransform(n)
+  if(k==='pos'&&a.p.slim&&(n.role==='ra'||n.role==='la'))defaults.pos[0]=Math.sign(n.pos[0])*5.5
+  t[k]=defaults[k]
+  if(s.mode==='animate')a.record(n,t)
+  else n[k]=t[k]
+ }
+ a.p.pose=''
+}
+export function setField(a:Studio,el:HTMLInputElement|HTMLSelectElement,finish:boolean){
+ const key=el.dataset.field
+ if(!key||a.busy||a.exporting)return
+ const p=a.p
+ const type=el.type
+ if(type==='number'&&!finish)return
+ if((type==='text'||el instanceof HTMLSelectElement)&&!finish)return
+ const value=el.value
+ if(type==='number'&&(value.trim()===''||!Number.isFinite(Number(value)))){a.props(true);return}
+ const num=el instanceof HTMLInputElement?clamp(Number(value),el.min!==''?Number(el.min):-1e5,el.max!==''?Number(el.max):1e5):0
+ const fieldValue=type==='checkbox'?(el as HTMLInputElement).checked:type==='number'||type==='range'?num:value
+ if(type==='range'||type==='number'){
+  for(const input of document.querySelectorAll<HTMLInputElement>(`[data-field="${key}"]`)){
+   if(input!==el||finish)input.value=String(num)
+   if(input.type==='range')input.style.setProperty('--v',(num-Number(input.min))/(Number(input.max)-Number(input.min))*100+'%')
+  }
+ }
+ if(type==='color'&&el.nextElementSibling)el.nextElementSibling.textContent=value.toUpperCase()
+ switch(key){
+  case 'guides':s.guides=!!fieldValue;$('guides').hidden=!s.guides;return
+  case 'snap':s.snap=!!fieldValue;a.gizmo.configure(p);if(finish)a.props(true);return
+  case 'radius':s.radius=Math.round(num);return
+  case 'mirror':s.mirror=!!fieldValue;return
+  case 'ink':s.ink=value;if(finish)a.props(true);return
+  case 'tex':s.texture=value;a.props(true);left(p);return
+  case 'clip':a.stop();s.activeClip=Number(value);s.time=0;a.layout();return
+  case 'time':if(s.playing)a.stop();a.seek(num);if(finish)a.props(true);return
+  case 'loop':s.loop=!!fieldValue;return
+ }
+ a.begin()
+ const [group,k,axis]=key.split('.')
+ let build=false,refresh=false
+ if(group==='c'){
+   setKey(p.camera,k as keyof CameraState,fieldValue)
+   if(k==='fov'||k==='lens'){
+    document.querySelectorAll('.lens-options .on').forEach(b=>b.classList.remove('on'));refresh=true
+   }
+ }else if(group==='w'){
+   setKey(p.world,k as keyof World,fieldValue)
+   if(k==='grid')tools(p)
+   if(['top','bottom'].includes(k)&&['image','clear'].includes(p.world.sky))p.world.sky='gradient'
+ }else if(key==='outer'){
+   for(const n of p.parts)if(n.role?.endsWith('-outer'))n.hidden=!fieldValue
+   left(p);refresh=true
+ }else if(key==='duration'){
+   const clip=a.clip
+   const min=Math.max(.1,...Object.values(clip.tracks).map(t=>t.at(-1)?.time||0))
+   clip.duration=Math.max(min,round(num));s.time=Math.min(s.time,clip.duration)
+   if(finish&&num<min)notify('先移除末尾关键帧，再缩短时长')
+   refresh=true
+ }else if(key==='clipName'){a.clip.name=value.trim()||'未命名动画';refresh=true}
+ else{
+   const n=a.editable
+   if(key==='partName'){n.name=value.trim()||'未命名部件';left(p);refresh=true}
+   else if(group==='n'){
+    if(k==='inflate'||k==='color'){
+      if(k==='inflate')n.inflate=num;else n.color=value
+      build=true
+    }else if(axes.includes(k as Numeric)){
+     const field=k as Numeric
+     const copy=a.active!
+     const next=[...copy[field]] as V3;next[Number(axis)]=round(num)
+     if(s.mode==='animate'){
+       copy[field]=next;a.record(n,copy)
+     }else{
+       if(s.tool==='pivot'&&field==='pos')pivot(p,n,next)
+       else n[field]=next
+       p.pose=''
+       build=k==='size'||k==='center'||s.tool==='pivot'
+     }
+     refresh=true
+    }
+   }else if(key==='faceTexture'||group==='uv'||key==='faceVisible'){
+    const face=n.faces[s.face]??={uv:[0,0,n.size[0],n.size[1]]}
+    if(key==='faceTexture'){
+      face.texture=value||undefined
+      if(value)s.texture=value
+    }else if(key==='faceVisible')face.off=!fieldValue
+    else face.uv[Number(k)]=num
+    build=true;refresh=true
+   }
+ }
+ if(build){a.stage.model.build(p.parts);a.gizmo.configure(p)}
+ a.syncModel()
+ a.invalidate()
+ if(finish){
+   a.finish()
+   if(refresh)a.props(true)
+   if(s.mode==='animate')$('bottom').innerHTML=timeline(p)
+   if(s.mode==='model'||s.mode==='photo')$('bottom').innerHTML=film(p)
+ }
+}

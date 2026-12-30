@@ -1,0 +1,17 @@
+#modal p{line-height:1.8}
+#modal .intro,.guide p{font-size:13px;margin:0 0 15px}
+.guide b{color:var(--strong)}
+.import-list{display:flex;flex-direction:column;gap:10px}
+#dialogError{margin-top:10px;color:#e36a76;font-size:13px}
+.exportOptions{display:flex;gap:20px;align-items:center}
+#outputPreview{flex:1;display:flex;align-items:center;justify-content:center;border-radius:12px;overflow:hidden;min-height:160px}
+#thumbOut{width:auto;height:auto;max-width:100%;max-height:270px;object-fit:contain}
+.exportFields{width:225px;display:flex;flex-direction:column;gap:10px}
+.exportFields label,.exportFields .row{display:flex;align-items:center;justify-content:space-between;font-size:13px}
+.exportFields select{width:132px}
+.exportButtons,.save-options{display:flex;gap:8px}
+.save-options{margin:16px 0 0;padding-top:15px;border-top:1px solid var(--border)}
+.save-options button{flex:1}
+.keytable{border:1px solid var(--line);border-radius:12px;padding:10px 13px;margin:12px 0}
+.keys{display:grid;grid-template-columns:1.15fr 1.35fr 1fr 1.2fr;font-size:12px;align-items:center;line-height:1.6;margin:6px 0;gap:10px}
+.keys kbd{padding:3px 5px;color:var(--strong);background:var(--tint);border-radius:4px;font-family:inherit;font-size:12px;text-align:center}

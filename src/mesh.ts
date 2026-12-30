@@ -1,0 +1,113 @@
+import {BoxGeometry,CanvasTexture,Color,DoubleSide,Group,Mesh,MeshLambertMaterial,NearestFilter,SRGBColorSpace} from 'three'
+import {faces,vec} from './project.ts'
+import type {Part,Project,Texture,Transform,V3} from './project.ts'
+export const rad=Math.PI/180
+export async function imageOf(src:string){
+ const image=new Image()
+ image.src=src
+ await image.decode()
+ return image
+}
+export class PaintSurface{
+ meta:Texture
+ canvas=document.createElement('canvas')
+ ctx=this.canvas.getContext('2d',{willReadFrequently:true})!
+ texture=new CanvasTexture(this.canvas)
+ constructor(meta:Texture,image:HTMLImageElement){
+  this.meta={...meta}
+  this.canvas.width=image.width;this.canvas.height=image.height
+  this.ctx.drawImage(image,0,0)
+  this.texture.colorSpace=SRGBColorSpace
+  this.texture.magFilter=this.texture.minFilter=NearestFilter
+  this.texture.generateMipmaps=false;this.texture.needsUpdate=true
+ }
+}
+export function place(group:Group,t:Transform){
+ group.position.set(...t.pos)
+ group.rotation.set(t.rot[0]*rad,t.rot[1]*rad,t.rot[2]*rad,'ZYX')
+ group.scale.set(...t.scale)
+}
+export function setUV(box:BoxGeometry,n:Part,tiles:Map<string,PaintSurface>){
+ const uv=box.getAttribute('uv')
+ faces.forEach((side,i)=>{
+  const f=n.faces[side]
+  if(!f)return
+  const tx=tiles.get(f.texture||'')
+  const w=tx?.meta.w||1,h=tx?.meta.h||1
+  const [x0,y0,x1,y1]=f.uv
+  const points=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]]
+  const r=Math.round((f.rotation||0)/90)
+  ;[0,1,3,2].forEach((j,k)=>{
+   const [x,y]=points[(j+4-r)%4]
+   uv.setXY(i*4+k,x/w,1-y/h)
+  })
+ })
+ uv.needsUpdate=true
+}
+export class Model {
+ root=new Group()
+ nodes=new Map<string,Group>()
+ tiles=new Map<string,PaintSurface>()
+ cubes=new Map<string,Mesh<BoxGeometry,MeshLambertMaterial[]>>()
+ materials=new Map<string,MeshLambertMaterial>()
+ generation=0
+ async load(project:Project){
+  const generation=++this.generation
+  const loaded=await Promise.all(project.textures.map(async t=>{
+    const cached=this.tiles.get(t.id)
+    if(cached?.meta.src===t.src && cached.meta.w===t.w&&cached.meta.h===t.h)return cached
+    return new PaintSurface(t,await imageOf(t.src))
+  }))
+  if(generation!==this.generation)return false
+  for(const tile of this.tiles.values())if(!loaded.includes(tile))tile.texture.dispose()
+  this.tiles=new Map(loaded.map(t=>[t.meta.id,t]))
+  this.build(project.parts)
+  return true
+ }
+ material(color:string,id?:string,hidden=false){
+  const tile=this.tiles.get(id||'')
+  const key=hidden?'hidden':tile?'map:'+id:color
+  let mat=this.materials.get(key)
+  if(!mat){
+   mat=new MeshLambertMaterial({map:tile?.texture||null,color:tile?'#ffffff':new Color(color),alphaTest:.26,visible:!hidden,side:DoubleSide})
+   this.materials.set(key,mat)
+  }
+  return mat
+ }
+ build(parts:Part[]){
+  for(const mat of this.materials.values())mat.dispose()
+  for(const obj of this.cubes.values())obj.geometry.dispose()
+  this.root.clear();this.materials.clear();this.nodes.clear();this.cubes.clear()
+  for(const n of parts){
+   const group=new Group()
+   this.nodes.set(n.id,group)
+   group.userData.id=n.id;group.name=n.name
+   group.visible=!n.hidden
+   place(group,n)
+   if(n.kind==='cube'){
+    const size:V3=vec(i=>Math.max(.001,n.size[i]+n.inflate*2))
+    const box=new BoxGeometry(...size)
+    setUV(box,n,this.tiles)
+    const materials=faces.map(s=>this.material(n.color,n.faces[s]?.texture,n.faces[s]?.off))
+    if(materials.every(m=>m===materials[0])){
+     box.clearGroups();box.addGroup(0,36,0)
+    }
+    const mesh=new Mesh(box,materials)
+    this.cubes.set(n.id,mesh)
+    mesh.userData.id=n.id;mesh.position.set(...n.center)
+    mesh.castShadow=mesh.receiveShadow=true
+    group.add(mesh)
+   }
+  }
+  for(const n of parts)(this.nodes.get(n.parent||'')||this.root).add(this.nodes.get(n.id)!)
+  this.root.updateMatrixWorld(true)
+ }
+ refresh(parts:Part[]){
+  for(const n of parts){
+   const group=this.nodes.get(n.id)
+   if(!group)continue
+   place(group,n);group.visible=!n.hidden
+  }
+  this.root.updateMatrixWorld(true)
+ }
+}

@@ -1,0 +1,134 @@
+import type {Project} from './project.ts'
+import {faces} from './project.ts'
+export const fileLimit=32*1024*1024
+export function safeName(title:string){
+ return title.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').replace(/[. ]+$/,'').slice(0,72)||'MCCAG-3D'
+}
+export function saveFile(data:Blob|string,filename:string,mime='application/json'){
+ const url=URL.createObjectURL(data instanceof Blob?data:new Blob([data],{type:mime}))
+ const a=document.createElement('a')
+ a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove()
+ setTimeout(()=>URL.revokeObjectURL(url),60000)
+}
+export function parseData(text:string){
+ if(text.length>fileLimit)throw Error('工程超过 32 MB，请先压缩贴图')
+ try{return JSON.parse(text.replace(/^\uFEFF/,'')) as unknown}
+ catch{throw Error('无法读取 JSON，请重新导出未压缩的工程文件')}
+}
+export function pngSize(src:string){
+ if(!/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(src)||src.length>fileLimit)throw Error('贴图需要为嵌入的 PNG')
+ const header=atob(src.slice(22,54))
+ const bytes=Uint8Array.from(header,c=>c.charCodeAt(0))
+ if(bytes.length!==24||header.slice(1,4)!=='PNG'||header.slice(12,16)!=='IHDR')throw Error('PNG 头部数据无效')
+ const data=new DataView(bytes.buffer)
+ const w=data.getUint32(16),h=data.getUint32(20)
+ if(!w||!h||w>4096||h>4096)throw Error('贴图边长需要在 1 到 4096 像素内')
+ return {w,h}
+}
+export function checkProject(value:unknown):Project{
+ function check(valid:unknown,field='文件'):asserts valid{if(!valid)throw Error('无法读取工程，请检查'+field)}
+ const p=value as Project
+ const id=(v:string)=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,95}$/.test(v)&&!(v in Object.prototype)
+ const label=(v:string)=>typeof v==='string'&&v.length<=160
+ const num=(x:number,min=-100000,max=100000)=>Number.isFinite(x)&&x>=min&&x<=max
+ const vector=(v:number[],n=3,min=-100000,max=100000)=>Array.isArray(v)&&v.length===n&&v.every(x=>num(x,min,max))
+ const hex=(s:string)=>typeof s==='string'&&/^#[a-f0-9]{6}$/i.test(s)
+ const transform=(n:Project['parts'][number]|Project['clips'][number]['tracks'][string][number])=>vector(n.pos)&&vector(n.rot)&&vector(n.scale,3,.001,1000)
+ check(p&&p.v===1&&label(p.name)&&Array.isArray(p.parts)&&p.parts.length<=1024&&Array.isArray(p.textures)&&p.textures.length<=64,'版本或部件数量')
+ const textures=new Set<string>()
+ let pixels=0
+ for(const t of p.textures){
+   check(t&&id(t.id)&&!textures.has(t.id)&&label(t.name)&&num(t.w,1,4096)&&num(t.h,1,4096)&&typeof t.src==='string','纹理')
+   const {w,h}=pngSize(t.src)
+   pixels+=w*h;check(pixels<=32*1024*1024,'贴图总像素数量');textures.add(t.id)
+ }
+ const parents=new Map<string,string|null>()
+ for(const n of p.parts){
+   check(n&&id(n.id)&&!parents.has(n.id)&&label(n.name)&&['cube','group'].includes(n.kind)&&transform(n)&&vector(n.center)&&vector(n.size,3,0,16384)&&num(n.inflate,-8192,8192)&&hex(n.color),'部件')
+   check([n.hidden,n.locked].every(x=>typeof x==='boolean')&&(!n.role||id(n.role)),'部件属性')
+   check(n.faces&&typeof n.faces==='object'&&!Array.isArray(n.faces),'方块面')
+   for(const [name,f] of Object.entries(n.faces)){
+    check(faces.some(k=>k===name)&&f&&vector(f.uv,4)&&(!f.texture||textures.has(f.texture))&&(!f.rotation||[90,180,270].includes(f.rotation)),'UV 映射')
+   }
+   check(n.parent===null||id(n.parent),'上级分组')
+   parents.set(n.id,n.parent)
+ }
+ for(const n of p.parts){
+   let parent=n.parent,depth=0
+   while(parent){
+    check(parents.has(parent)&&parent!==n.id&&depth++<64,'场景层级')
+    parent=parents.get(parent)!
+   }
+ }
+ if(p.framing)check(vector(p.framing.center)&&num(p.framing.span,.001,1000000)&&num(p.framing.floor),'取景')
+ if(p.still)check(id(p.still.id)&&num(p.still.time,0,600),'定格位置')
+ const c=p.camera,w=p.world
+ check(c&&['perspective','ortho'].includes(c.kind)&&num(c.fov,10,115)&&num(c.zoom,20,300)&&num(c.lens,-100,100)&&num(c.x)&&num(c.y)&&num(c.pitch,-89,89)&&num(c.yaw,-180,180)&&num(c.roll,-180,180)&&['自由','1:1','16:9','3:4','9:16'].includes(c.frame),'镜头')
+ check(w&&['sky','gradient','solid','image','clear'].includes(w.sky)&&hex(w.top)&&hex(w.bottom)&&hex(w.lightColor)&&num(w.intensity,0,250)&&num(w.ambient,0,200)&&num(w.azimuth,-180,180)&&num(w.altitude,0,90),'环境')
+ if(w.background)pngSize(w.background)
+ check(Array.isArray(p.clips)&&p.clips.length>0&&p.clips.length<=128,'动画')
+ for(const clip of p.clips){
+  check(clip&&id(clip.id)&&label(clip.name)&&num(clip.duration,.05,600)&&clip.tracks&&typeof clip.tracks==='object','动画片段')
+  for(const [key,track] of Object.entries(clip.tracks)){
+   check(parents.has(key)&&Array.isArray(track)&&track.length<=4000,'动画轨道')
+   let prev=-1
+   for(const k of track){
+    check(k&&transform(k)&&num(k.time,0,clip.duration)&&k.time>prev&&['step','linear','smooth'].includes(k.ease),'关键帧');prev=k.time
+   }
+  }
+ }
+ return p
+}
+export function projectJSON(p:Project){
+ checkProject(p)
+ const json=JSON.stringify(p)
+ if(json.length>fileLimit)throw Error('工程超过 32 MB，请先缩小背景图片')
+ return json
+}
+export class History {
+ undo:Project[]=[]
+ redo:Project[]=[]
+ before?:Project
+ begin(p:Project){this.before??=structuredClone(p)}
+ commit(p:Project){
+  const last=this.before;this.before=undefined
+  if(!last||JSON.stringify(last)===JSON.stringify(p))return false
+  this.undo.push(last);this.redo=[]
+  if(this.undo.length>52)this.undo.shift()
+  return true
+ }
+ cancel(){const p=this.before;this.before=undefined;return p}
+ travel(p:Project,back:boolean){
+  this.before=undefined
+  const source=back?this.undo:this.redo,dest=back?this.redo:this.undo
+  const next=source.pop()
+  if(next)dest.push(structuredClone(p))
+  return next
+ }
+}
+let database:Promise<IDBDatabase>|undefined
+function openDB(){
+ if(!database)database=new Promise((resolve,reject)=>{
+  const req=indexedDB.open('mccag-3d',1)
+  req.onupgradeneeded=()=>req.result.createObjectStore('draft')
+  req.onerror=()=>reject(req.error)
+  req.onsuccess=()=>resolve(req.result)
+ })
+ return database
+}
+export async function getDraft():Promise<Project|undefined>{
+ const db=await openDB()
+ return new Promise((resolve,reject)=>{
+  const get=db.transaction('draft','readonly').objectStore('draft').get('latest')
+  get.onsuccess=()=>resolve(get.result)
+  get.onerror=()=>reject(get.error)
+ })
+}
+export async function putDraft(p:Project){
+ const db=await openDB()
+ return new Promise<void>((resolve,reject)=>{
+  const tx=db.transaction('draft','readwrite')
+  tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error);tx.onerror=()=>reject(tx.error)
+  tx.objectStore('draft').put(p,'latest')
+ })
+}

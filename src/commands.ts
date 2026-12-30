@@ -1,0 +1,206 @@
+import { Box3,Vector3 } from 'three'
+import { session as s } from './session.ts'
+import type { Mode,Tool } from './session.ts'
+import { $,notify } from './ui.ts'
+import {camera,world,emptyClip,pose } from './project.ts'
+import type {Side,World,Key} from './project.ts'
+import {makePart,duplicate,removeNode,find,locked,waveClip,keyTimes} from './actions.ts'
+import {Studio,defaultSkin} from './studio.ts'
+import {lenses,palettes,tools} from './view.ts'
+import {resetVector,axes} from './fields.ts'
+import {applySkin,analyzeSkin,blankTexture} from './images.ts'
+import {addMenu,filesMenu,help,rename,viewAngles,viewMenu} from './dialogs.ts'
+import {addTextureDialog,chooser,fileAction,importDialog,newDialog,newProject} from './files.ts'
+import {cancelOutput,download,exportDialog,saveProject,saveTexture} from './output.ts'
+import {unwrap,drawAtlas} from './paint.ts'
+import {timeline} from './panels.ts'
+
+const lights=[
+ [108,100,-37,50,'#fff6ea'],[155,68,52,22,'#ffbe82'],[123,49,-65,36,'#a4c9ff'],[0,152,0,60,'#ffffff']
+] as const
+function focus(a:Studio,part=false){
+ const c=a.p.camera
+ const obj=part?a.stage.model.nodes.get(s.selected):undefined
+ if(obj){
+   const box=new Box3().setFromObject(obj,true)
+   if(!box.isEmpty()){box.getCenter(a.stage.center);const size=box.getSize(new Vector3());a.stage.span=Math.max(1,size.x,size.y,size.z)}
+ }else a.stage.fit()
+ c.x=0;c.y=0;c.zoom=100
+}
+function mode(mode:Mode){
+ s.mode=mode
+ s.tool=mode==='photo'?'orbit':mode==='paint'?'pen':mode==='animate'?'rotate':'select'
+ s.tab='camera'
+}
+export async function command(a:Studio,key:string,anchor?:HTMLElement){
+ if(a.exporting){if(key==='cancelOutput')cancelOutput();return}
+ if(a.busy)return
+ const p=a.p,c=p.camera,w=p.world,modal=$<HTMLDialogElement>('modal')
+ const [action,...argv]=key.split(':'),v=argv.join(':'),i=Number(v)
+ if(action!=='play'&&s.playing)a.stop()
+ if(!['download','export','save','saveBB','attach','open','append','textureFile','replaceTexture','saveTexture','confirmName','cancelOutput','blankTexture'].includes(action)&&modal.open)modal.close()
+ switch(action){
+  case 'close':modal.close();return
+  case 'undo':await a.undo();return
+  case 'redo':await a.undo(false);return
+  case 'help':help();return
+  case 'files':filesMenu(a);return
+  case 'rename':rename(a);return
+  case 'confirmName':{
+    const name=$<HTMLInputElement>('projectName').value.trim()
+    if(!name)throw Error('请输入工程名')
+    modal.close();await a.commit(()=>p.name=name);return
+  }
+  case 'new':newDialog(a);return
+  case 'newPlayer':case 'newModel':case 'newEmpty':await newProject(a,action);return
+  case 'import':importDialog(a);return
+  case 'open':case 'append':case 'attach':case 'skin':case 'background':case 'replaceTexture':fileAction(a,action);return
+  case 'textureFile':chooser('texture');return
+  case 'save':saveProject(a);return
+  case 'saveBB':saveProject(a,true);return
+  case 'saveTexture':await saveTexture(a);return
+  case 'export':exportDialog(a);return
+  case 'download':await download(a);return
+  case 'theme':s.theme=s.theme==='day'?'night':'day';document.documentElement.dataset.theme=s.theme
+   try{localStorage.setItem('mccagTheme',s.theme)}catch{}
+   break
+  case 'mode':
+   if(s.mode==='animate'&&v==='photo'&&Object.keys(a.clip.tracks).length){
+    p.still={id:a.clip.id,time:s.time};a.persist()
+   }else if(v!=='photo')delete p.still
+   mode(v as Mode)
+   break
+  case 'tab':s.tab=v;a.props();return
+  case 'tool':s.tool=v as Tool;break
+  case 'space':s.objectSpace=v==='local'?'local':'world';break
+  case 'focus':document.body.classList.toggle('focus');tools(p);a.invalidate();return
+  case 'fit':case 'isolate':await a.commit(()=>focus(a,action==='isolate'));return
+  case 'unfreeze':delete p.still;a.persist();break
+  case 'grid':await a.commit(()=>w.grid=!w.grid);return
+  case 'view':viewMenu(anchor||$('corner'));return
+  case 'angle':case 'axis':{
+    const index=action==='axis'?[1,4,0][i]:i
+    const [,yaw,pitch]=viewAngles[index]
+    await a.commit(()=>{c.yaw=yaw;c.pitch=pitch;c.roll=0;if(index===6){c.kind='ortho';c.lens=0}if(index===7){Object.assign(c,camera());a.stage.fit()}})
+    return
+  }
+  case 'lens':{
+    const {kind,lens,fov}=lenses[i]
+    await a.commit(()=>Object.assign(c,{kind,lens,fov}))
+    return
+  }
+  case 'frame':await a.commit(()=>c.frame=v);return
+  case 'resetTab':await a.commit(()=>{
+   const defaults=world()
+   if(s.tab==='camera'){Object.assign(c,camera());a.stage.fit()}
+   if(s.tab==='light'){const {intensity,ambient,azimuth,altitude,lightColor,shadow}=defaults;Object.assign(w,{intensity,ambient,azimuth,altitude,lightColor,shadow})}
+   if(s.tab==='bg'){const {sky,top,bottom,clouds}=defaults;Object.assign(w,{sky,top,bottom,clouds});delete w.background}
+  });return
+  case 'palette':await a.commit(()=>{const [,top,bottom]=palettes[i];Object.assign(w,{top,bottom,sky:i===0?'sky':w.sky==='solid'?'solid':'gradient'})});return
+  case 'sky':await a.commit(()=>w.sky=v as World['sky']);return
+  case 'removeBg':await a.commit(()=>{delete w.background;w.sky='sky'});return
+  case 'light':await a.commit(()=>{
+    const [intensity,ambient,azimuth,altitude,lightColor]=lights[i]
+    Object.assign(w,{intensity,ambient,azimuth,altitude,lightColor})
+  });return
+  case 'pose':
+   delete p.still
+   await a.commit(()=>{
+    if(p.parts.some(n=>n.role&&n.kind==='group'&&locked(p,n)))throw Error('请先解锁玩家部件')
+    pose(p,i);a.syncModel();a.stage.fit()
+   })
+   return
+  case 'add':addMenu(anchor||$('objects'));return
+  case 'collapse':if(s.collapsed.has(v))s.collapsed.delete(v);else s.collapsed.add(v);break
+  case 'select':a.select(v,true);return
+  case 'lock':case 'eye':await a.commit(()=>{
+    const n=find(p,v)
+    if(!n)return
+    if(action==='lock')n.locked=!n.locked;else n.hidden=!n.hidden
+   });return
+  case 'newGroup':case 'newCube':case 'duplicate':case 'mirror':case 'remove':{
+    const group=action==='newGroup',empty=!p.parts.length
+    await a.commit(()=>{
+     const id=action==='remove'?removeNode(p,s.selected):action==='mirror'||action==='duplicate'?duplicate(p,s.selected,action==='mirror'):makePart(p,s.selected,group)
+     s.selected=id
+     const parent=find(p,id)?.parent
+     if(parent)s.collapsed.delete(parent)
+     mode('model');s.tool=id?'move':'select'
+    },empty?'fit':'build')
+    $('tree').querySelector('.node.on')?.scrollIntoView({block:'nearest'})
+    return
+  }
+  case 'zero':{
+    if(!axes.some(k=>k===v))return
+    await a.commit(()=>resetVector(a,v as typeof axes[number]),'build');return
+  }
+  case 'skinReset':case 'arms':{
+    const t=p.textures.find(t=>t.id==='skin')
+    const src=action==='arms'&&t?t.src:defaultSkin
+    const traits=await analyzeSkin(src)
+    if(action==='arms')traits.slim=v==='slim'
+    await a.commit(()=>applySkin(p,src,action==='arms'&&t?t.name:'示例皮肤.png',traits),'load');return
+  }
+  case 'texture':s.texture=v;mode('paint');break
+  case 'addTexture':addTextureDialog();return
+  case 'blankTexture':{
+    const size=Number($<HTMLSelectElement>('textureSize').value)
+    const t=blankTexture('纹理 '+(p.textures.length+1)+'.png',size,size)
+    modal.close()
+    await a.commit(()=>{p.textures.push(t);s.texture=t.id;mode('paint')},'load');return
+  }
+  case 'unwrap':case 'paintFace':{
+   await a.commit(()=>{
+    const part=a.editable
+    if(action==='unwrap'||!part.faces[s.face]?.texture)unwrap(p,part)
+    else s.texture=part.faces[s.face]!.texture!
+    if(action==='paintFace')mode('paint')
+   },'load');return
+  }
+  case 'face':s.face=v as Side;a.props(true);return
+  case 'turnUV':
+   await a.commit(()=>{const face=a.editable.faces[s.face];if(face)face.rotation=((face.rotation||0)+90)%360},'build')
+   a.props(true);return
+  case 'ink':s.ink=v;if(s.tool==='pick'||s.tool==='rubber')s.tool='pen';break
+  case 'uvGrid':s.uvGrid=!s.uvGrid;a.props(true);return
+  case 'play':a.play();return
+  case 'key':case 'deleteKey':case 'ease':{
+   await a.commit(()=>{
+    const n=a.editable
+    if(action==='key')a.record(n,a.active!)
+    else{
+     const list=a.clip.tracks[n.id]||[]
+     const idx=list.findIndex(t=>Math.abs(t.time-s.time)<.0006)
+     if(idx<0)throw Error('请先选中一个关键帧')
+     if(action==='deleteKey'){list.splice(idx,1);if(!list.length)delete a.clip.tracks[n.id]}
+     else list[idx].ease=v as Key['ease']
+    }
+   })
+   return
+  }
+  case 'time':case 'prevKey':case 'nextKey':{
+   const times=keyTimes(a.clip)
+   const t=action==='time'?i:action==='prevKey'?times.reverse().find(t=>t<s.time)??0:times.find(t=>t>s.time)??a.clip.duration
+   a.seek(t);a.props(true);return
+  }
+  case 'addClip':case 'wave':case 'removeClip':
+   await a.commit(()=>{
+    if(action==='removeClip'){
+     p.clips.splice(s.activeClip,1)
+     if(!p.clips.length)p.clips.push(emptyClip())
+     s.activeClip=Math.min(s.activeClip,p.clips.length-1)
+    }else{
+     if(p.clips.length>=128)throw Error('最多支持 128 个动画片段')
+     const wave=action==='wave'
+     const clip=wave?waveClip(p):emptyClip('动作 '+(p.clips.length+1))
+     if(wave&&Object.keys(a.clip.tracks).length===0)p.clips[s.activeClip]=clip
+     else{s.activeClip=p.clips.length;p.clips.push(clip)}
+     if(wave)s.selected='ra'
+    }
+    s.time=0
+   })
+   return
+  default:return
+ }
+ a.layout()
+}
