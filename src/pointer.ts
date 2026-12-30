@@ -1,151 +1,261 @@
-import { clamp,round } from './project.ts'
-import type {CameraState} from './project.ts'
-import { locked,reparent } from './actions.ts'
+import { clamp, round } from './project.ts'
+import type { CameraState } from './project.ts'
+import { locked, reparent } from './actions.ts'
 import { session as s } from './session.ts'
-import { $,notify } from './ui.ts'
+import { $, notify } from './ui.ts'
 import { hitTest } from './interaction.ts'
-import { drawAtlas,unwrap } from './paint.ts'
-import type {Studio} from './studio.ts'
+import { drawAtlas, unwrap } from './paint.ts'
+import type { Studio } from './studio.ts'
 import { left } from './view.ts'
-interface Drag {id:number;x:number;y:number;camera:CameraState;moved:boolean;op:'rotate'|'pan'|'zoom'|'paint'|'atlas';alt:boolean}
-export function pointer(a:Studio,importFiles:(files:File[])=>Promise<void>){
- const scene=a.stage.canvas
- let drag:Drag|undefined,dragItem='',wheelTimer=0
- const finishWheel=()=>{if(wheelTimer){clearTimeout(wheelTimer);wheelTimer=0;a.finish()}}
- const stroke=(e:PointerEvent,atlas=false)=>{
-  try{
-   const stage=a.stage
-   if(atlas){
-    const el=$('textureCanvas')
-    if(!el)return
-    const r=el.getBoundingClientRect(),tile=stage.model.tiles.get(s.texture)
-    if(!tile)return
-    const u=(e.clientX-r.left)/r.width,v=(e.clientY-r.top)/r.height
-    if(u<0||u>=1||v<0||v>=1){a.brush.last=undefined;return}
-    a.brush.apply(tile,u,v,e.altKey)
-   }else{
-    const hit=hitTest(stage,a.p,e,e.shiftKey)
-    if(!hit||locked(a.p,hit.n)){a.brush.last=undefined;return}
-    s.selected=hit.n.id;s.face=hit.face
-    if(!hit.texture){
-     if(e.altKey||s.tool==='pick'){
-      s.ink=hit.n.color;return
-     }
-     const id=unwrap(a.p,hit.n)
-     const pos={clientX:e.clientX,clientY:e.clientY}
-     a.busy=true
-     void stage.model.load(a.p).then(()=>{
-      const target=hitTest(stage,a.p,pos)
-      const tile=stage.model.tiles.get(id)
-      if(target&&tile)a.brush.apply(tile,target.u,target.v,false,target.face)
-      if(!drag){a.brush.finish(a.p);a.finish();a.layout()}
-      a.invalidate()
-     }).catch(err=>a.recover(err)).finally(()=>a.busy=false)
-     return
+interface Drag {
+  id: number
+  x: number
+  y: number
+  camera: CameraState
+  moved: boolean
+  op: 'rotate' | 'pan' | 'zoom' | 'paint' | 'atlas'
+  alt: boolean
+}
+export function pointer(a: Studio, importFiles: (files: File[]) => Promise<void>) {
+  const scene = a.stage.canvas
+  let drag: Drag | undefined,
+    dragItem = '',
+    wheelTimer = 0
+  const finishWheel = () => {
+    if (wheelTimer) {
+      clearTimeout(wheelTimer)
+      wheelTimer = 0
+      a.finish()
     }
-    if(hit.texture!==s.texture){s.texture=hit.texture;a.props(true)}
-    const tile=stage.model.tiles.get(hit.texture)
-    if(!tile)return
-    a.brush.apply(tile,hit.u,hit.v,e.altKey,hit.face)
-   }
-   drawAtlas(a.p,stage);a.invalidate()
-  }catch(e){notify(e instanceof Error?e.message:'绘制失败',true)}
- }
- function down(e:PointerEvent){
-  if(!e.isPrimary||drag||a.exporting||a.busy)return
-  const atlas=(e.target as HTMLElement).id==='textureCanvas'
-  if(!atlas&&e.target!==scene)return
-  finishWheel()
-  if(a.gizmo.controls.dragging)return
-  e.preventDefault()
-  const op:Drag['op']=atlas?'atlas':e.button===2||e.button===1||s.tool==='pan'?'pan':s.tool==='zoom'?'zoom':s.mode==='paint'&&!a.space?'paint':'rotate'
-  drag={id:e.pointerId,x:e.clientX,y:e.clientY,camera:{...a.p.camera},op,moved:false,alt:e.altKey}
-  ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
-  if(op==='atlas'||op==='paint'){a.begin();stroke(e,atlas)}
-  else scene.classList.add('dragging')
- }
- document.addEventListener('pointerdown',down)
- document.addEventListener('pointermove',e=>{
-  if(!drag||e.pointerId!==drag.id||a.exporting||a.busy)return
-  if(drag.op==='paint'||drag.op==='atlas'){stroke(e,drag.op==='atlas');return}
-  const dx=e.clientX-drag.x,dy=e.clientY-drag.y
-  if(!drag.moved&&Math.hypot(dx,dy)<3)return
-  if(!drag.moved)a.begin()
-  drag.moved=true
-  const c=a.p.camera,b=drag.camera
-  const r=scene.getBoundingClientRect()
-  if(drag.op==='pan'){
-    const scale=134*100/b.zoom/Math.min(r.width,r.height)*(1+(b.kind==='perspective'?Math.max(0,b.fov-42)*.0034:0)+(s.mode==='photo'?Math.max(0,b.lens)*.0011:0))/(s.mode==='photo'?1:s.mode==='paint'?.94:.87)
-    c.x=round(clamp(b.x+dx*scale,-2000,2000));c.y=round(clamp(b.y+dy*scale,-2000,2000))
-  }else if(drag.op==='zoom')c.zoom=clamp(Math.round(b.zoom*Math.exp(-dy*.01)),20,300)
-  else{
-    c.yaw=round(((b.yaw-dx*230/r.width+180)%360+360)%360-180)
-    c.pitch=round(clamp(b.pitch+dy*180/r.height,-89,89))
   }
-  a.updateCameraFields();a.invalidate()
- })
- function end(e:PointerEvent){
-  if(!drag||drag.id!==e.pointerId)return
-  const last=drag;drag=undefined
-  scene.classList.remove('dragging')
-  if(last.op==='atlas'||last.op==='paint'){
-   if(a.busy)return
-   a.brush.finish(a.p);a.finish()
-   a.props(true);left(a.p);a.invalidate()
-  }else if(last.moved)a.finish()
-  else if(e.type==='pointerup'&&last.op==='rotate'&&s.mode!=='paint'){
-   const hit=hitTest(a.stage,a.p,e)
-   if(hit){
-    s.face=hit.face
-    const id=!last.alt&&hit.n.role&&hit.n.parent?hit.n.parent:hit.n.id
-    if(s.mode==='photo'){s.selected=id;left(a.p)}
-    else a.select(id)
-   }
+  const stroke = (e: PointerEvent, atlas = false) => {
+    try {
+      const stage = a.stage
+      if (atlas) {
+        const el = $('textureCanvas')
+        if (!el) return
+        const r = el.getBoundingClientRect(),
+          tile = stage.model.tiles.get(s.texture)
+        if (!tile) return
+        const u = (e.clientX - r.left) / r.width,
+          v = (e.clientY - r.top) / r.height
+        if (u < 0 || u >= 1 || v < 0 || v >= 1) {
+          a.brush.last = undefined
+          return
+        }
+        a.brush.apply(a.p, tile, u, v, e.altKey)
+      } else {
+        const hit = hitTest(stage, a.p, e, e.shiftKey)
+        if (!hit || locked(a.p, hit.n)) {
+          a.brush.last = undefined
+          return
+        }
+        s.selected = hit.n.id
+        s.face = hit.face
+        if (!hit.texture) {
+          if (e.altKey || s.tool === 'pick') {
+            s.ink = hit.n.color
+            return
+          }
+          const id = unwrap(a.p, hit.n)
+          const pos = { clientX: e.clientX, clientY: e.clientY }
+          a.busy = true
+          void stage.model
+            .load(a.p)
+            .then(() => {
+              const target = hitTest(stage, a.p, pos)
+              const tile = stage.model.tiles.get(id)
+              if (target && tile) a.brush.apply(a.p, tile, target.u, target.v, false, target.face)
+              if (!drag) {
+                a.brush.finish(a.p)
+                a.finish()
+                a.layout()
+              }
+              a.invalidate()
+            })
+            .catch((err) => a.recover(err))
+            .finally(() => (a.busy = false))
+          return
+        }
+        if (hit.texture !== s.texture) {
+          s.texture = hit.texture
+          a.props(true)
+        }
+        const tile = stage.model.tiles.get(hit.texture)
+        if (!tile) return
+        a.brush.apply(a.p, tile, hit.u, hit.v, e.altKey, hit.face)
+      }
+      drawAtlas(a.p, stage)
+      a.invalidate()
+    } catch (e) {
+      notify(e instanceof Error ? e.message : '绘制失败', true)
+    }
   }
- }
- document.addEventListener('pointerup',end)
- document.addEventListener('pointercancel',end)
- scene.addEventListener('dblclick',e=>{
-  if(s.mode==='paint'||a.gizmo.controls.dragging)return
-  const hit=hitTest(a.stage,a.p,e)
-  if(hit){s.face=hit.face;a.select(hit.n.id,true)}
- })
- scene.addEventListener('contextmenu',e=>e.preventDefault())
- scene.addEventListener('wheel',e=>{
-  e.preventDefault()
-  if(a.busy||a.exporting||drag)return
-  if(!wheelTimer)a.begin()
-  clearTimeout(wheelTimer)
-  const c=a.p.camera
-  c.zoom=clamp(Math.round(c.zoom*Math.exp(-Math.sign(e.deltaY)*.074)),20,300)
-  a.updateCameraFields();a.invalidate()
-  wheelTimer=window.setTimeout(finishWheel,210)
- },{passive:false})
- document.addEventListener('dragstart',e=>{
-  const el=(e.target as HTMLElement).closest<HTMLElement>('[data-node]')
-  if(!el)return
-  dragItem=el.dataset.node!
-  e.dataTransfer?.setData('text/plain',dragItem)
- })
- document.addEventListener('dragover',e=>{
-  if(e.dataTransfer?.types.includes('Files')){e.preventDefault();$('drop').hidden=false;return}
-  const t=(e.target as HTMLElement).closest<HTMLElement>('[data-node],#tree')
-  if(t&&dragItem){e.preventDefault();if(e.dataTransfer)e.dataTransfer.dropEffect='move';t.classList.add('drop')}
- })
- function clearDrag(){
-  $('drop').hidden=true
-  document.querySelectorAll('.drop').forEach(el=>el.classList.remove('drop'))
- }
- document.addEventListener('dragleave',e=>{(e.target as HTMLElement).closest('.drop')?.classList.remove('drop');if(!e.relatedTarget)clearDrag()})
- document.addEventListener('dragend',()=>{dragItem='';clearDrag()})
- document.addEventListener('drop',e=>{
-  e.preventDefault();clearDrag()
-  if(a.busy||a.exporting)return
-  const files=Array.from(e.dataTransfer?.files||[])
-  if(files.length){void importFiles(files).catch(err=>a.recover(err));return}
-  const t=(e.target as HTMLElement).closest<HTMLElement>('[data-node],#tree')
-  if(!dragItem||!t)return
-  const parent=t.dataset.node||null,id=dragItem;dragItem=''
-  if(id!==parent)void a.commit(()=>{reparent(a.p,id,parent);if(parent)s.collapsed.delete(parent)},'build')
- })
+  function down(e: PointerEvent) {
+    if (!e.isPrimary || drag || a.exporting || a.busy) return
+    const atlas = (e.target as HTMLElement).id === 'textureCanvas'
+    if (!atlas && e.target !== scene) return
+    finishWheel()
+    if (a.gizmo.controls.dragging) return
+    e.preventDefault()
+    const op: Drag['op'] = atlas
+      ? 'atlas'
+      : e.button === 2 || e.button === 1 || s.tool === 'pan'
+        ? 'pan'
+        : s.tool === 'zoom'
+          ? 'zoom'
+          : s.mode === 'paint' && !a.space
+            ? 'paint'
+            : 'rotate'
+    drag = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      camera: { ...a.p.camera },
+      op,
+      moved: false,
+      alt: e.altKey,
+    }
+    ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
+    if (op === 'atlas' || op === 'paint') {
+      a.begin()
+      stroke(e, atlas)
+    } else scene.classList.add('dragging')
+  }
+  document.addEventListener('pointerdown', down)
+  document.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id || a.exporting || a.busy) return
+    if (drag.op === 'paint' || drag.op === 'atlas') {
+      stroke(e, drag.op === 'atlas')
+      return
+    }
+    const dx = e.clientX - drag.x,
+      dy = e.clientY - drag.y
+    if (!drag.moved && Math.hypot(dx, dy) < 3) return
+    if (!drag.moved) a.begin()
+    drag.moved = true
+    const c = a.p.camera,
+      b = drag.camera
+    const r = scene.getBoundingClientRect()
+    if (drag.op === 'pan') {
+      const scale =
+        (((134 * 100) / b.zoom / Math.min(r.width, r.height)) *
+          (1 +
+            (b.kind === 'perspective' ? Math.max(0, b.fov - 42) * 0.0034 : 0) +
+            (s.mode === 'photo' ? Math.max(0, b.lens) * 0.0011 : 0))) /
+        (s.mode === 'photo' ? 1 : s.mode === 'paint' ? 0.94 : 0.87)
+      c.x = round(clamp(b.x + dx * scale, -2000, 2000))
+      c.y = round(clamp(b.y + dy * scale, -2000, 2000))
+    } else if (drag.op === 'zoom') c.zoom = clamp(Math.round(b.zoom * Math.exp(-dy * 0.01)), 20, 300)
+    else {
+      c.yaw = round(((((b.yaw - (dx * 230) / r.width + 180) % 360) + 360) % 360) - 180)
+      c.pitch = round(clamp(b.pitch + (dy * 180) / r.height, -89, 89))
+    }
+    a.updateCameraFields()
+    a.invalidate()
+  })
+  function end(e: PointerEvent) {
+    if (!drag || drag.id !== e.pointerId) return
+    const last = drag
+    drag = undefined
+    scene.classList.remove('dragging')
+    if (last.op === 'atlas' || last.op === 'paint') {
+      if (a.busy) return
+      const skin = a.brush.edited.has(a.stage.model.tiles.get('skin')!)
+      a.brush.finish(a.p)
+      a.finish()
+      if (skin && a.p.relief !== false) a.stage.model.build(a.p.parts)
+      a.props(true)
+      left(a.p)
+      a.invalidate()
+    } else if (last.moved) a.finish()
+    else if (e.type === 'pointerup' && last.op === 'rotate' && s.mode !== 'paint') {
+      const hit = hitTest(a.stage, a.p, e)
+      if (hit) {
+        s.face = hit.face
+        const id = !last.alt && hit.n.role && hit.n.parent ? hit.n.parent : hit.n.id
+        if (s.mode === 'photo') {
+          s.selected = id
+          left(a.p)
+        } else a.select(id, false, e.ctrlKey || e.metaKey || e.shiftKey)
+      }
+    }
+  }
+  document.addEventListener('pointerup', end)
+  document.addEventListener('pointercancel', end)
+  scene.addEventListener('dblclick', (e) => {
+    if (s.mode === 'paint' || a.gizmo.controls.dragging) return
+    const hit = hitTest(a.stage, a.p, e)
+    if (hit) {
+      s.face = hit.face
+      a.select(hit.n.id, true)
+    }
+  })
+  scene.addEventListener('contextmenu', (e) => e.preventDefault())
+  scene.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault()
+      if (a.busy || a.exporting || drag) return
+      if (!wheelTimer) a.begin()
+      clearTimeout(wheelTimer)
+      const c = a.p.camera
+      c.zoom = clamp(Math.round(c.zoom * Math.exp(-Math.sign(e.deltaY) * 0.074)), 20, 300)
+      a.updateCameraFields()
+      a.invalidate()
+      wheelTimer = window.setTimeout(finishWheel, 210)
+    },
+    { passive: false },
+  )
+  document.addEventListener('dragstart', (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-node]')
+    if (!el) return
+    dragItem = el.dataset.node!
+    e.dataTransfer?.setData('text/plain', dragItem)
+  })
+  document.addEventListener('dragover', (e) => {
+    if (e.dataTransfer?.types.includes('Files')) {
+      e.preventDefault()
+      $('drop').hidden = false
+      return
+    }
+    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-node],#tree')
+    if (t && dragItem) {
+      e.preventDefault()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+      t.classList.add('drop')
+    }
+  })
+  function clearDrag() {
+    $('drop').hidden = true
+    document.querySelectorAll('.drop').forEach((el) => el.classList.remove('drop'))
+  }
+  document.addEventListener('dragleave', (e) => {
+    ;(e.target as HTMLElement).closest('.drop')?.classList.remove('drop')
+    if (!e.relatedTarget) clearDrag()
+  })
+  document.addEventListener('dragend', () => {
+    dragItem = ''
+    clearDrag()
+  })
+  document.addEventListener('drop', (e) => {
+    e.preventDefault()
+    clearDrag()
+    if (a.busy || a.exporting) return
+    const files = Array.from(e.dataTransfer?.files || [])
+    if (files.length) {
+      void importFiles(files).catch((err) => a.recover(err))
+      return
+    }
+    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-node],#tree')
+    if (!dragItem || !t) return
+    const parent = t.dataset.node || null,
+      id = dragItem
+    dragItem = ''
+    if (id !== parent)
+      void a.commit(() => {
+        reparent(a.p, id, parent)
+        if (parent) s.collapsed.delete(parent)
+      }, 'build')
+  })
 }

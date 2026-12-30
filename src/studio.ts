@@ -1,263 +1,410 @@
-import { find,keyframe,locked,pivot,samplePart } from './actions.ts'
+import { find, keyframe, locked, pivot, samplePart } from './actions.ts'
 import { Stage } from './stage.ts'
-import { example,round,clamp } from './project.ts'
-import type { Project,Transform,Part } from './project.ts'
+import { example, round, clamp } from './project.ts'
+import type { Project, Transform, Part } from './project.ts'
 import { session as s } from './session.ts'
-import { History,checkProject,getDraft,putDraft } from './storage.ts'
-import { $, notify, showDialog,button,esc } from './ui.ts'
-import { header, left,tools, axis,photoPanel,film,thumbnails } from './view.ts'
-import { modelPanel, paintPanel, paintBar, selection,timeline,updateVectors } from './panels.ts'
+import { History, checkProject, getDraft, putDraft } from './storage.ts'
+import { $, notify, button, esc } from './ui.ts'
+import { header, left, tools, axis, photoPanel, film, thumbnails } from './view.ts'
+import { modelPanel, paintPanel, paintBar, selection, timeline, updateVectors } from './panels.ts'
 import { Gizmo } from './interaction.ts'
-import { drawAtlas,Brush } from './paint.ts'
+import { drawAtlas, Brush } from './paint.ts'
+import { drawMap } from './uv.ts'
 import { place } from './mesh.ts'
-declare const __SKIN__:string
-export const defaultSkin=__SKIN__
+declare const __SKIN__: string
+export const defaultSkin = __SKIN__
 
 export class Studio {
- p:Project=example(defaultSkin)
- history=new History()
- brush=new Brush()
- stage:Stage
- gizmo:Gizmo
- pending=0
- saving=0
- failedSave=false
- playHandle=0
- exporting=false
- busy=false
- space=false
- lastRatio=1
- constructor(){
-  this.stage=new Stage($<HTMLCanvasElement>('scene'))
-  this.gizmo=new Gizmo(this.stage,()=>this.begin(),t=>this.handle(t),()=>this.finishHandle(),()=>this.invalidate())
- }
- get clip(){return this.p.clips[s.activeClip]}
- get current(){return find(this.p,s.selected)}
- get active(){return selection(this.p)}
- get edited(){return this.history.undo.length>0}
- get editable(){
-  const n=this.current
-  if(!n)throw Error('请先选择一个部件')
-  if(locked(this.p,n))throw Error('请先解锁选中的部件和上级分组')
-  return n
- }
- async start(){
-  try{s.theme=localStorage.getItem('mccagTheme')==='night'?'night':'day'}catch{}
-  document.documentElement.dataset.theme=s.theme
-  let draft:Project|undefined
-  try{const data=await getDraft();if(data)draft=checkProject(data)}catch{}
-  if(draft){this.p=draft;this.resetSelection()}
-  try{await this.stage.load(this.p)}catch(e){
-   if(!draft)throw e
-   this.p=example(defaultSkin);this.resetSelection();await this.stage.load(this.p)
-   notify('无法读取旧草稿，已载入示例',true)
-  }
-  this.layout()
-  new ResizeObserver(()=>this.invalidate()).observe($('viewport'))
-  this.draw()
-  document.body.dataset.ready='true'
-  if(draft&&this.p===draft)notify('已恢复本地草稿 · '+this.p.name)
- }
- resetSelection(){
-  s.selected=this.p.parts.find(n=>!n.parent)?.id||''
-  s.texture=this.p.textures[0]?.id||''
-  s.activeClip=0;s.time=0;s.playing=false
-  s.collapsed=new Set(this.p.parts.filter(n=>n.kind==='group'&&n.parent).map(n=>n.id))
- }
- begin(){if(s.playing)this.stop();this.history.begin(this.p)}
- finish(){
-  this.stage.remember(this.p)
-  if(!this.history.commit(this.p))return false
-  this.persist()
-  header(this.p,!!this.history.undo.length,!!this.history.redo.length)
-  return true
- }
- persist(){
-  clearTimeout(this.saving)
-  this.saving=window.setTimeout(()=>void this.persistNow(),420)
- }
- async persistNow(){
-  clearTimeout(this.saving);this.saving=0
-  try{await putDraft(this.p)}
-  catch{if(!this.failedSave){notify('浏览器无法保存草稿，请用 Ctrl+S 下载工程',true);this.failedSave=true}}
- }
- async recover(e:unknown){
-  const undo=this.history.cancel()
-  if(undo){this.p=undo;await this.stage.load(undo)}
-  this.layout()
-  const text=e instanceof Error?e.message:'操作未完成'
-  if($<HTMLDialogElement>('modal').open){
-   const el=document.querySelector('.modal-body')
-   if(el){let err=$('dialogError');if(!err){err=document.createElement('p');err.id='dialogError';el.appendChild(err)}err.textContent=text}
-  }else notify(text,true)
- }
- async commit(fn:()=>void,kind:'simple'|'build'|'load'|'fit'='simple'){
-  this.begin()
-  try{
-   fn()
-   if(kind==='fit'||kind==='load'){
-    checkProject(this.p)
-    if(kind==='fit')await this.stage.load(this.p,true)
-    else await this.stage.model.load(this.p)
-   }else if(kind==='build')this.stage.model.build(this.p.parts)
-   this.finish();this.layout()
-  }catch(e){await this.recover(e);if(this.busy)throw e}
- }
- async replace(next:Project,mode:'photo'|'model'='model'){
-  this.stop();this.begin()
-  try{
-   checkProject(next)
-   await this.stage.load(next)
-   this.p=next;this.resetSelection()
-   s.mode=mode;s.tool=mode==='model'?'select':'orbit';s.tab='camera'
-   this.finish();this.layout()
-  }catch(e){await this.recover(e);if(this.busy)throw e}
- }
- async undo(back=true){
-  this.stop()
-  const next=this.history.travel(this.p,back)
-  if(!next)return
-  this.p=next
-  await this.stage.load(next)
-  this.persist();this.layout()
- }
- syncModel(){
-  const {model}=this.stage
-  const still=s.mode==='photo'?this.p.still:undefined
-  const clip=s.mode==='animate'?this.clip:this.p.clips.find(t=>t.id===still?.id)
-  if(clip){
-    for(const n of this.p.parts){
-      const obj=model.nodes.get(n.id)
-      if(obj){place(obj,samplePart(n,clip,still?.time??s.time));obj.visible=!n.hidden}
+  p: Project = example(defaultSkin)
+  history = new History()
+  brush = new Brush()
+  stage: Stage
+  gizmo: Gizmo
+  pending = 0
+  saving = 0
+  failedSave = false
+  playHandle = 0
+  exporting = false
+  busy = false
+  space = false
+  lastRatio = 1
+  constructor() {
+    this.stage = new Stage($<HTMLCanvasElement>('scene'))
+    this.gizmo = new Gizmo(
+      this.stage,
+      () => this.begin(),
+      (t) => this.handle(t),
+      () => this.finishHandle(),
+      () => this.invalidate(),
+    )
+    // Thumbnail renders also update the scene graph. Release the old transform
+    // target before replacing its nodes, even when the controls are hidden.
+    this.stage.model.beforeRebuild = () => {
+      this.gizmo.controls.detach()
+      this.gizmo.outlines.clear()
+      this.gizmo.group.visible = false
     }
-    model.root.updateMatrixWorld(true)
-  }else model.refresh(this.p.parts)
- }
- layout(){
-  if(s.activeClip>=this.p.clips.length)s.activeClip=0
-  s.time=clamp(s.time,0,this.clip.duration)
-  if(!this.current)s.selected=this.p.parts[0]?.id||''
-  if(!this.p.textures.some(t=>t.id===s.texture))s.texture=this.p.textures[0]?.id||''
-  this.syncModel()
-  header(this.p,!!this.history.undo.length,!!this.history.redo.length)
-  left(this.p);tools(this.p)
-  this.props()
-  if(s.mode==='model'||s.mode==='photo'){
-   this.gizmo.group.visible=false
-   thumbnails(this.p,this.stage)
-   this.syncModel()
-   $('bottom').innerHTML=film(this.p)
-  }else $('bottom').innerHTML=s.mode==='animate'?timeline(this.p):paintBar()
-  this.gizmo.configure(this.p)
-  this.stage.canvas.style.cursor=s.mode==='paint'?'crosshair':s.tool==='zoom'?'zoom-in':s.tool==='orbit'||s.tool==='pan'?'grab':'default'
-  this.invalidate()
- }
- props(keep=false){
-  const scroll=$('properties').querySelector('.propScroll')?.scrollTop||0
-  $('properties').innerHTML=s.mode==='photo'?photoPanel(this.p):s.mode==='paint'?paintPanel(this.p):modelPanel(this.p)
-  const target=$('properties').querySelector('.propScroll')
-  if(keep&&target)target.scrollTop=scroll
-  if(s.mode==='paint')drawAtlas(this.p,this.stage)
- }
- invalidate(){
-   if(this.pending||this.exporting)return
-   this.pending=requestAnimationFrame(()=>{this.pending=0;if(!this.exporting)this.draw()})
- }
- draw(){
-  const stage=this.stage,frame=$('frame'),viewport=$('viewport')
-  let w=viewport.clientWidth,h=viewport.clientHeight
-  if(!w||!h)return
-  const camera=this.p.camera
-  if(camera.frame!=='自由'&&s.mode==='photo'){
-   const [a,b]=camera.frame.split(':').map(Number)
-   w=Math.min(w,h*a/b);h=w*b/a
   }
-  this.lastRatio=w/h
-  frame.style.width=w+'px';frame.style.height=h+'px'
-  const ratio=Math.min(window.devicePixelRatio||1,2,2048/Math.max(w,h))
-  const preview=s.mode==='photo'?this.p:{...this.p,camera:{...camera,lens:0,zoom:camera.zoom*(s.mode==='paint'?.94:.87)}}
-  stage.lens(preview.camera,w,h)
-  this.gizmo.sync()
-  stage.draw(preview,w*ratio,h*ratio)
-  axis(stage)
- }
- updateCameraFields(){
-  for(const key of ['yaw','pitch','zoom','fov','lens','roll'] as const){
-   const v=this.p.camera[key]
-   for(const el of document.querySelectorAll<HTMLInputElement>(`input[data-field="c.${key}"]`)){
-    if(el!==document.activeElement||el.type!=='number')el.value=String(round(v))
-    el.style.setProperty('--v',(v-Number(el.min))/(Number(el.max)-Number(el.min))*100+'%')
-   }
+  get clip() {
+    return this.p.clips[s.activeClip]
   }
- }
- select(id:string,fromLeft=false){
-  const n=find(this.p,id)
-  if(!n)return
-  s.selected=n.id
-  if(fromLeft&&s.mode==='photo'){
-   s.mode='model';s.tool=n.kind==='group'?'rotate':'move'
+  get current() {
+    return find(this.p, s.selected)
   }
-  let a=n.parent
-  while(a){s.collapsed.delete(a);a=find(this.p,a)?.parent||null}
-  if(n.kind==='cube'&&n.faces[s.face]?.texture)s.texture=n.faces[s.face]!.texture!
-  this.layout()
-  $('tree').querySelector('.node.on')?.scrollIntoView({block:'nearest'})
- }
- handle(t:Transform){
-  const n=this.current
-  if(!n||locked(this.p,n))return
-  if(s.mode==='animate')this.record(n,t)
-  else if(s.tool==='pivot'){
-    pivot(this.p,n,t.pos)
-    const mesh=this.stage.model.cubes.get(n.id)
-    if(mesh)mesh.position.set(...n.center)
-  }else Object.assign(n,t)
-  if(s.mode==='model'){this.p.pose='';delete this.p.still}
-  this.syncModel();updateVectors(this.active)
-  this.invalidate()
- }
- finishHandle(){
-  this.finish()
-  this.props(true)
-  if(s.mode==='animate')$('bottom').innerHTML=timeline(this.p)
-  else $('bottom').innerHTML=film(this.p)
-  this.invalidate()
- }
- record(n:Part,t:Transform){
-  if(!this.clip.tracks[n.id]?.length&&s.time>0)keyframe(this.clip,n.id,0,n)
-  keyframe(this.clip,n.id,s.time,t)
- }
- seek(time:number){
-  s.time=round(clamp(time,0,this.clip.duration))
-  this.syncModel();this.invalidate()
-  if($('timecode')){
-   $('timecode').textContent=s.time.toFixed(2)+'s'
-   $('needle').style.left=(s.time/this.clip.duration)*100+'%'
-   $<HTMLInputElement>('time').value=String(s.time)
+  get active() {
+    return selection(this.p)
   }
-  if(!s.playing)updateVectors(this.active)
- }
- stop(){
-  if(!s.playing)return
-  s.playing=false;cancelAnimationFrame(this.playHandle)
-  if(s.mode==='animate'){this.props(true);$('bottom').innerHTML=timeline(this.p);this.gizmo.configure(this.p);this.invalidate()}
- }
- play(){
-  if(s.playing){this.stop();return}
-  if(s.time>=this.clip.duration)s.time=0
-  const initial=performance.now()-s.time*1000
-  s.playing=true;this.layout()
-  const tick=(time:number)=>{
-   if(!s.playing)return
-   let elapsed=Math.max(0,(time-initial)/1000)
-   if(elapsed>=this.clip.duration&&!s.loop){this.seek(this.clip.duration);this.stop();return}
-   this.seek(elapsed%this.clip.duration)
-   this.playHandle=requestAnimationFrame(tick)
+  get editable() {
+    const n = this.current
+    if (!n) throw Error('请先选择一个部件')
+    if (locked(this.p, n)) throw Error('请先解锁选中的部件和上级分组')
+    return n
   }
-  this.playHandle=requestAnimationFrame(tick)
- }
+  async start() {
+    const hour = new Date().getHours()
+    s.theme = hour >= 7 && hour < 20 ? 'day' : 'night'
+    try {
+      const choice = localStorage.getItem('mccagTheme')
+      if (choice === 'night' || choice === 'day') s.theme = choice
+    } catch {}
+    document.documentElement.dataset.theme = s.theme
+    let draft: Project | undefined
+    try {
+      const data = await getDraft()
+      if (data) draft = checkProject(data)
+    } catch {}
+    if (draft) {
+      this.p = draft
+      this.resetSelection()
+    }
+    try {
+      await this.stage.load(this.p)
+    } catch (e) {
+      if (!draft) throw e
+      this.p = example(defaultSkin)
+      this.resetSelection()
+      await this.stage.load(this.p)
+      notify('无法读取旧草稿，已载入示例', true)
+    }
+    this.layout()
+    new ResizeObserver(() => this.invalidate()).observe($('viewport'))
+    this.draw()
+    document.body.dataset.ready = 'true'
+    if (draft && this.p === draft) notify('已恢复本地草稿 · ' + this.p.name)
+  }
+  resetSelection() {
+    s.extra.clear()
+    s.selected = this.p.parts.find((n) => !n.parent)?.id || ''
+    s.texture = this.p.textures[0]?.id || ''
+    s.activeClip = 0
+    s.time = 0
+    s.playing = false
+    s.collapsed = new Set(this.p.parts.filter((n) => n.kind === 'group' && n.parent).map((n) => n.id))
+  }
+  begin() {
+    if (s.playing) this.stop()
+    this.history.begin(this.p)
+  }
+  finish() {
+    this.stage.remember(this.p)
+    if (!this.history.commit(this.p)) return false
+    this.persist()
+    header(this.p, !!this.history.undo.length, !!this.history.redo.length)
+    return true
+  }
+  persist() {
+    clearTimeout(this.saving)
+    this.saving = window.setTimeout(() => void this.persistNow(), 420)
+  }
+  async persistNow() {
+    clearTimeout(this.saving)
+    this.saving = 0
+    try {
+      await putDraft(this.p)
+    } catch {
+      if (!this.failedSave) {
+        notify('浏览器无法保存草稿，请用 Ctrl+S 下载工程', true)
+        this.failedSave = true
+      }
+    }
+  }
+  async recover(e: unknown) {
+    const undo = this.history.cancel()
+    if (undo) {
+      this.p = undo
+      await this.stage.load(undo)
+    }
+    this.layout()
+    const text = e instanceof Error ? e.message : '操作未完成'
+    if ($<HTMLDialogElement>('modal').open) {
+      const el = document.querySelector('.modal-body')
+      if (el) {
+        let err = $('dialogError')
+        if (!err) {
+          err = document.createElement('p')
+          err.id = 'dialogError'
+          el.appendChild(err)
+        }
+        err.textContent = text
+      }
+    } else notify(text, true)
+  }
+  async commit(fn: () => void, kind: 'simple' | 'build' | 'load' | 'fit' = 'simple') {
+    this.begin()
+    try {
+      fn()
+      if (kind === 'fit' || kind === 'load') {
+        checkProject(this.p)
+        if (kind === 'fit') await this.stage.load(this.p, true)
+        else await this.stage.model.load(this.p)
+      } else if (kind === 'build') this.stage.model.build(this.p.parts)
+      this.finish()
+      this.layout()
+    } catch (e) {
+      await this.recover(e)
+      if (this.busy) throw e
+    }
+  }
+  async replace(next: Project, mode: 'photo' | 'model' = 'model') {
+    this.stop()
+    this.begin()
+    try {
+      checkProject(next)
+      await this.stage.load(next)
+      this.p = next
+      this.resetSelection()
+      s.mode = mode
+      s.tool = mode === 'model' ? 'select' : 'orbit'
+      s.tab = 'camera'
+      this.finish()
+      this.layout()
+    } catch (e) {
+      await this.recover(e)
+      if (this.busy) throw e
+    }
+  }
+  async undo(back = true) {
+    this.stop()
+    const next = this.history.travel(this.p, back)
+    if (!next) return
+    this.p = next
+    await this.stage.load(next)
+    this.persist()
+    this.layout()
+  }
+  syncModel() {
+    const { model } = this.stage
+    const still = s.mode === 'photo' ? this.p.still : undefined
+    const clip = s.mode === 'animate' ? this.clip : this.p.clips.find((t) => t.id === still?.id)
+    if (clip) {
+      for (const n of this.p.parts) {
+        const obj = model.nodes.get(n.id)
+        if (obj) {
+          place(obj, samplePart(n, clip, still?.time ?? s.time))
+          obj.visible = !n.hidden
+        }
+      }
+      model.root.updateMatrixWorld(true)
+    } else model.refresh(this.p.parts)
+  }
+  layout() {
+    if (s.activeClip >= this.p.clips.length) s.activeClip = 0
+    s.time = clamp(s.time, 0, this.clip.duration)
+    if (!this.current) s.selected = this.p.parts[0]?.id || ''
+    if (s.mode !== 'model') s.extra.clear()
+    for (const id of s.extra) if (!find(this.p, id) || id === s.selected) s.extra.delete(id)
+    if (!this.p.textures.some((t) => t.id === s.texture)) s.texture = this.p.textures[0]?.id || ''
+    this.syncModel()
+    header(this.p, !!this.history.undo.length, !!this.history.redo.length)
+    left(this.p)
+    tools(this.p)
+    this.props()
+    if (s.mode === 'model' || s.mode === 'photo') {
+      this.gizmo.group.visible = false
+      thumbnails(this.p, this.stage)
+      this.syncModel()
+      $('bottom').innerHTML = film(this.p)
+    } else $('bottom').innerHTML = s.mode === 'animate' ? timeline(this.p) : paintBar()
+    this.gizmo.configure(this.p)
+    this.stage.canvas.style.cursor =
+      s.mode === 'paint'
+        ? 'crosshair'
+        : s.tool === 'zoom'
+          ? 'zoom-in'
+          : s.tool === 'orbit' || s.tool === 'pan'
+            ? 'grab'
+            : 'default'
+    this.invalidate()
+  }
+  props(keep = false) {
+    const scroll = $('properties').querySelector('.propScroll')?.scrollTop || 0
+    $('properties').innerHTML =
+      s.mode === 'photo'
+        ? photoPanel(this.p)
+        : s.mode === 'paint'
+          ? paintPanel(this.p)
+          : modelPanel(this.p)
+    const target = $('properties').querySelector('.propScroll')
+    if (keep && target) target.scrollTop = scroll
+    if (s.mode === 'paint') drawAtlas(this.p, this.stage)
+    if (s.mode === 'model') drawMap(this)
+  }
+  invalidate() {
+    if (this.pending || this.exporting) return
+    this.pending = requestAnimationFrame(() => {
+      this.pending = 0
+      if (!this.exporting) this.draw()
+    })
+  }
+  draw() {
+    const stage = this.stage,
+      frame = $('frame'),
+      viewport = $('viewport')
+    let w = viewport.clientWidth,
+      h = viewport.clientHeight
+    if (!w || !h) return
+    const camera = this.p.camera
+    if (camera.frame !== '自由' && s.mode === 'photo') {
+      const [a, b] = camera.frame.split(':').map(Number)
+      w = Math.min(w, (h * a) / b)
+      h = (w * b) / a
+    }
+    this.lastRatio = w / h
+    frame.style.width = w + 'px'
+    frame.style.height = h + 'px'
+    const ratio = Math.min(window.devicePixelRatio || 1, 2, 2048 / Math.max(w, h))
+    const preview =
+      s.mode === 'photo'
+        ? this.p
+        : {
+            ...this.p,
+            camera: { ...camera, lens: 0, zoom: camera.zoom * (s.mode === 'paint' ? 0.94 : 0.87) },
+          }
+    stage.lens(preview.camera, w, h)
+    this.gizmo.sync()
+    stage.draw(preview, w * ratio, h * ratio)
+    axis(stage)
+  }
+  updateCameraFields() {
+    for (const key of ['yaw', 'pitch', 'zoom', 'fov', 'lens', 'roll'] as const) {
+      const v = this.p.camera[key]
+      for (const el of document.querySelectorAll<HTMLInputElement>(`input[data-field="c.${key}"]`)) {
+        if (el !== document.activeElement || el.type !== 'number') el.value = String(round(v))
+        el.style.setProperty(
+          '--v',
+          ((v - Number(el.min)) / (Number(el.max) - Number(el.min))) * 100 + '%',
+        )
+      }
+    }
+  }
+  select(id: string, fromLeft = false, extend = false) {
+    const n = find(this.p, id)
+    if (!n) return
+    if (extend && s.mode === 'model' && s.selected) {
+      if (s.extra.has(id)) s.extra.delete(id)
+      else if (id !== s.selected) s.extra.add(id)
+      else if (s.extra.size) {
+        s.selected = [...s.extra][0]
+        s.extra.delete(s.selected)
+      }
+      this.layout()
+      return
+    }
+    s.extra.clear()
+    s.selected = n.id
+    if (fromLeft && s.mode === 'photo') {
+      s.mode = 'model'
+      s.tool = n.kind === 'group' ? 'rotate' : 'move'
+    }
+    let a = n.parent
+    while (a) {
+      s.collapsed.delete(a)
+      a = find(this.p, a)?.parent || null
+    }
+    if (n.kind === 'cube' && n.faces[s.face]?.texture) s.texture = n.faces[s.face]!.texture!
+    this.layout()
+    $('tree').querySelector('.node.on')?.scrollIntoView({ block: 'nearest' })
+  }
+  handle(t: Transform) {
+    const n = this.current
+    if (!n || locked(this.p, n)) return
+    if (s.mode === 'animate') this.record(n, t)
+    else if (s.tool === 'pivot') {
+      pivot(this.p, n, t.pos)
+      const mesh = this.stage.model.cubes.get(n.id)
+      if (mesh) mesh.position.set(...n.center)
+    } else Object.assign(n, t)
+    if (s.mode === 'model') {
+      this.p.pose = ''
+      delete this.p.still
+    }
+    this.syncModel()
+    updateVectors(this.active)
+    this.invalidate()
+  }
+  finishHandle() {
+    this.gizmo.configure(this.p)
+    this.finish()
+    this.props(true)
+    if (s.mode === 'animate') $('bottom').innerHTML = timeline(this.p)
+    else $('bottom').innerHTML = film(this.p)
+    this.invalidate()
+  }
+  record(n: Part, t: Transform) {
+    if (!this.clip.tracks[n.id]?.length && s.time > 0) keyframe(this.clip, n.id, 0, n)
+    keyframe(this.clip, n.id, s.time, t)
+  }
+  seek(time: number) {
+    s.time = round(clamp(time, 0, this.clip.duration))
+    this.syncModel()
+    this.invalidate()
+    if ($('timecode')) {
+      $('timecode').textContent = s.time.toFixed(2) + 's'
+      $('needle').style.left = (s.time / this.clip.duration) * 100 + '%'
+      $<HTMLInputElement>('time').value = String(s.time)
+    }
+    if (!s.playing) updateVectors(this.active)
+  }
+  stop() {
+    if (!s.playing) return
+    s.playing = false
+    cancelAnimationFrame(this.playHandle)
+    if (s.mode === 'animate') {
+      this.props(true)
+      $('bottom').innerHTML = timeline(this.p)
+      this.gizmo.configure(this.p)
+      this.invalidate()
+    }
+  }
+  play() {
+    if (s.playing) {
+      this.stop()
+      return
+    }
+    if (s.time >= this.clip.duration) s.time = 0
+    const initial = performance.now() - s.time * 1000
+    s.playing = true
+    this.layout()
+    const tick = (time: number) => {
+      if (!s.playing) return
+      let elapsed = Math.max(0, (time - initial) / 1000)
+      if (elapsed >= this.clip.duration && !s.loop) {
+        this.seek(this.clip.duration)
+        this.stop()
+        return
+      }
+      this.seek(elapsed % this.clip.duration)
+      this.playHandle = requestAnimationFrame(tick)
+    }
+    this.playHandle = requestAnimationFrame(tick)
+  }
 }
-export function failure(error:unknown){
- document.body.innerHTML='<main class="empty"><h2>3D 工作区未能启动</h2><p>请使用支持 WebGL 2 的桌面浏览器，并启用图形加速。</p><p>'+esc(error instanceof Error?error.message:'')+'</p>'+button('reload','重新加载','RefreshCw','primary')+'</main>'
- document.querySelector('button')?.addEventListener('click',()=>location.reload())
+export function failure(error: unknown) {
+  document.body.innerHTML =
+    '<main class="empty"><h2>3D 工作区未能启动</h2><p>请使用支持 WebGL 2 的桌面浏览器，并启用图形加速。</p><p>' +
+    esc(error instanceof Error ? error.message : '') +
+    '</p>' +
+    button('reload', '重新加载', 'RefreshCw', 'primary') +
+    '</main>'
+  document.querySelector('button')?.addEventListener('click', () => location.reload())
 }

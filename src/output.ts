@@ -1,137 +1,210 @@
+import { drawSheet } from './sheet.ts'
 import { samplePart } from './actions.ts'
 import { place } from './mesh.ts'
 import { session as s } from './session.ts'
-import { $ ,button,showDialog,esc,notify,toggle,icon } from './ui.ts'
-import { projectJSON,saveFile,safeName } from './storage.ts'
+import { $, button, showDialog, esc, notify } from './ui.ts'
+import { projectJSON, saveFile, safeName } from './storage.ts'
 import { toBB } from './blockbench.ts'
 import { blankTexture } from './images.ts'
 import type { Studio } from './studio.ts'
-import { GIFEncoder,quantize,applyPalette } from './vendor/gifenc.js'
+import { GIFEncoder, quantize, applyPalette } from './vendor/gifenc.js'
 
-export function saveProject(a:Studio,bb=false){
- const root=safeName(a.p.name)
- if(bb){
-  const out=toBB(a.p,color=>blankTexture('色块-'+color.slice(1)+'.png',1,1,color))
-  saveFile(JSON.stringify(out),root+'.bbmodel')
- }else saveFile(projectJSON(a.p),root+'.mccag3d')
- notify(bb?'已导出 Blockbench 方块工程':'已下载工程与内嵌贴图')
+export function saveProject(a: Studio, bb = false) {
+  const root = safeName(a.p.name)
+  if (bb) {
+    const out = toBB(a.p, (color) => blankTexture('色块-' + color.slice(1) + '.png', 1, 1, color))
+    saveFile(JSON.stringify(out), root + '.bbmodel')
+  } else saveFile(projectJSON(a.p), root + '.mccag3d')
+  notify(bb ? '已导出 Blockbench 方块工程' : '已下载工程与内嵌贴图')
 }
-export async function saveTexture(a:Studio){
- const tile=a.stage.model.tiles.get(s.texture)
- if(!tile)throw Error('请先选择纹理')
- saveFile(await png(tile.canvas),safeName(tile.meta.name.replace(/\.png$/i,''))+'.png')
+export async function saveTexture(a: Studio) {
+  const tile = a.stage.model.tiles.get(s.texture)
+  if (!tile) throw Error('请先选择纹理')
+  saveFile(await png(tile.canvas), safeName(tile.meta.name.replace(/\.png$/i, '')) + '.png')
 }
-function png(canvas:HTMLCanvasElement){
- return new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('编码图片失败，请降低尺寸')),'image/png'))
+function png(canvas: HTMLCanvasElement) {
+  return new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(Error('编码图片失败，请降低尺寸'))), 'image/png'),
+  )
 }
-function dimensions(a:Studio){
- const size=+$<HTMLSelectElement>('exportSize').value
- const aspect=a.p.camera.frame==='自由'?a.lastRatio:a.p.camera.frame.split(':').map(Number).reduce((w,h)=>w/h)
- return {w:Math.max(1,Math.round(size*Math.min(1,aspect))),h:Math.max(1,Math.round(size/Math.max(1,aspect)))}
+function dimensions(a: Studio) {
+  const size = +$<HTMLSelectElement>('exportSize').value
+  if ($<HTMLSelectElement>('exportFormat').value === 'sheet')
+    return { w: size, h: Math.round(size * 0.4) }
+  const aspect =
+    a.p.camera.frame === '自由'
+      ? a.lastRatio
+      : a.p.camera.frame
+          .split(':')
+          .map(Number)
+          .reduce((w, h) => w / h)
+  return {
+    w: Math.max(1, Math.round(size * Math.min(1, aspect))),
+    h: Math.max(1, Math.round(size / Math.max(1, aspect))),
+  }
 }
-function updateExport(a:Studio){
- const {w,h}=dimensions(a)
- const gif=$<HTMLSelectElement>('exportFormat').value==='gif'
- $('resolution').textContent=`${w} × ${h} px`
- $('fpsBox').hidden=!gif
- const fps=+$<HTMLSelectElement>('fps').value
- const frames=Math.max(1,Math.ceil(a.clip.duration*fps))
- $('lengthInfo').textContent=gif?`${a.clip.name} · ${a.clip.duration} 秒 · ${frames} 帧`:'使用当前镜头和姿势，不包含网格、三分线与编辑手柄。'
+function updateExport(a: Studio) {
+  const { w, h } = dimensions(a)
+  const gif = $<HTMLSelectElement>('exportFormat').value === 'gif'
+  $('resolution').textContent = `${w} × ${h} px`
+  const sheet = $<HTMLSelectElement>('exportFormat').value === 'sheet'
+  $('fpsBox').hidden = !gif
+  $('standBox').hidden = !sheet || !a.p.parts.some((n) => n.role === 'player')
+  $('ratioLabel').textContent = sheet ? '5:2' : a.p.camera.frame
+  const fps = +$<HTMLSelectElement>('fps').value
+  const frames = Math.max(1, Math.ceil(a.clip.duration * fps))
+  $('lengthInfo').textContent = gif
+    ? `${a.clip.name} · ${a.clip.duration} 秒 · ${frames} 帧`
+    : sheet
+      ? '将正面、右侧、背面和左侧等大排在一张图上，方便展示皮肤和配件。'
+      : '使用当前镜头和姿势，不包含网格、三分线与编辑手柄。'
 }
-export function exportDialog(a:Studio){
- a.stop()
- const gif=s.mode==='animate'&&Object.values(a.clip.tracks).some(t=>t.length>1)
- showDialog('导出作品',`<div class="exportOptions">
+export function exportDialog(a: Studio) {
+  a.stop()
+  const gif = s.mode === 'animate' && Object.values(a.clip.tracks).some((t) => t.length > 1)
+  showDialog(
+    '导出作品',
+    `<div class="exportOptions">
   <div id="outputPreview" class="checker"><canvas id="thumbOut"></canvas></div>
   <div class="exportFields">
-   <label>文件格式<select id="exportFormat"><option value="png">PNG 静态图片</option><option value="gif" ${gif?'selected':''}>GIF 循环动画</option></select></label>
+   <label>文件格式<select id="exportFormat"><option value="png">PNG 静态图片</option><option value="sheet">四面展示图 PNG</option><option value="gif" ${gif ? 'selected' : ''}>GIF 循环动画</option></select></label>
    <label>长边尺寸<select id="exportSize"></select></label>
    <label id="fpsBox" hidden>每秒帧数<select id="fps"><option>8</option><option selected>12</option><option>20</option><option>24</option></select></label>
-   <label class="row toggle">透明背景<input id="alpha" type="checkbox" ${a.p.world.sky==='clear'?'checked':''}></label>
-   <div class="row"><strong id="resolution"></strong><span class="dim">${esc(a.p.camera.frame)}</span></div>
+   <label class="row toggle" id="standBox" hidden>使用标准站姿<input id="stand" type="checkbox" checked></label>
+   <label class="row toggle">透明背景<input id="alpha" type="checkbox" ${a.p.world.sky === 'clear' ? 'checked' : ''}></label>
+   <div class="row"><strong id="resolution"></strong><span class="dim" id="ratioLabel">${esc(a.p.camera.frame)}</span></div>
   </div>
  </div>
  <p class="dim" id="lengthInfo"></p>
- <div class="exportButtons">${button('download','下载作品','Download','primary full')}${button('cancelOutput','取消导出','X','outline full','','hidden')}</div>
- <div class="save-options">${button('save','保存完整工程','Save','secondary')+button('saveBB','导出 .bbmodel','Box','outline')}</div>
- <p class="dim">.mccag3d 保留全部编辑设置。.bbmodel 用于在 Blockbench 继续编辑方块、贴图和分组动作，镜头和布光请用完整工程保存。</p>`,true)
- const size=$<HTMLSelectElement>('exportSize'),format=$<HTMLSelectElement>('exportFormat')
- const adjust=()=>{
-  const gif=format.value==='gif'
-  size.innerHTML=(gif?[256,384,512,768]:[256,512,1024,1536,2048,3072,4096]).map(v=>`<option value="${v}" ${v===(gif?512:1024)?'selected':''}>${v} px</option>`).join('')
-  updateExport(a)
- }
- const preview=()=>{
-  const {w,h}=dimensions(a),k=320/Math.max(w,h)
-  const el=$<HTMLCanvasElement>('thumbOut')
-  const transparent=$<HTMLInputElement>('alpha').checked
-  const project=structuredClone(a.p)
-  if(transparent)project.world.sky='clear'
-  else if(project.world.sky==='clear')project.world.sky='gradient'
-  a.gizmo.group.visible=false
-  a.stage.draw(project,w*k,h*k,false,el)
-  a.gizmo.configure(a.p);a.invalidate()
- }
- format.onchange=adjust;size.onchange=()=>updateExport(a)
- $('fps').onchange=()=>updateExport(a);$('alpha').onchange=preview
- adjust();preview()
-}
-let cancelled=false
-export const cancelOutput=()=>cancelled=true
-export async function download(a:Studio){
- if(a.exporting)return
- a.stop()
- const {w,h}=dimensions(a),gif=$<HTMLSelectElement>('exportFormat').value==='gif',fps=+$<HTMLSelectElement>('fps').value
- const frames=gif?Math.max(1,Math.ceil(a.clip.duration*fps)):1
- const alpha=$<HTMLInputElement>('alpha').checked
- if(gif&&!Object.values(a.clip.tracks).some(t=>t.length>1))throw Error('先到动画工作区添加两个关键帧，或使用「生成挥手动画」')
- if(frames>360)throw Error('动画超过 360 帧，请降低帧率或缩短片段')
- const max=a.stage.renderer.capabilities.maxTextureSize
- if(Math.max(w,h)>max)throw Error('当前设备不支持这个尺寸，请降低分辨率')
- const canvas=document.createElement('canvas')
- const ctx=canvas.getContext('2d',{willReadFrequently:gif})!
- const file=safeName(a.p.name),p=structuredClone(a.p),modal=$<HTMLDialogElement>('modal')
- if(alpha)p.world.sky='clear'
- else if(p.world.sky==='clear')p.world.sky='gradient'
- const label=modal.querySelector<HTMLElement>('[data-act=download] span')!
- const cancel=modal.querySelector<HTMLElement>('[data-act=cancelOutput]')!
- cancel.hidden=false
- const fields=modal.querySelectorAll<HTMLInputElement>('input,select,button:not([data-act=cancelOutput])')
- fields.forEach(el=>el.disabled=true)
- cancelled=false;a.exporting=true;a.gizmo.group.visible=false
- const render=()=>a.stage.draw(p,w,h,false,canvas)
- try{
-  if(!gif){
-    render()
-    saveFile(await png(canvas),file+'.png')
-  }else{
-   const stream=GIFEncoder()
-   for(let frame=0;frame<frames;frame++){
-    if(cancelled){notify('已取消导出');return}
-    for(const n of p.parts){
-     const obj=a.stage.model.nodes.get(n.id)
-     if(obj)place(obj,samplePart(n,a.clip,frame/frames*a.clip.duration))
-    }
-    render()
-    const data=ctx.getImageData(0,0,w,h).data
-    const palette=quantize(data,alpha?255:256)
-    const indexed=applyPalette(data,palette)
-    if(alpha){
-     palette.unshift([0,0,0])
-     for(let i=0;i<indexed.length;i++)indexed[i]=data[i*4+3]<94?0:indexed[i]+1
-    }
-    const unit=a.clip.duration*100/frames
-    const delay=Math.max(20,(Math.round((frame+1)*unit)-Math.round(frame*unit))*10)
-    stream.writeFrame(indexed,w,h,{palette,delay,repeat:0,transparent:alpha,transparentIndex:0,dispose:2})
-    label.textContent=`正在渲染 ${frame+1} / ${frames}`
-    await new Promise(resolve=>setTimeout(resolve,0))
-   }
-   stream.finish()
-   saveFile(new Blob([stream.bytes()],{type:'image/gif'}),file+'-'+safeName(a.clip.name)+'.gif')
+ <div class="exportButtons">${button('download', '下载作品', 'Download', 'primary full')}${button('cancelOutput', '取消导出', 'X', 'outline full', '', 'hidden')}</div>
+ <div class="save-options">${button('save', '保存完整工程', 'Save', 'secondary') + button('saveBB', '导出 .bbmodel', 'Box', 'outline')}</div>
+ <p class="dim">保存 .mccag3d 工程可保留所有设置。要用 Blockbench 继续编辑方块、贴图和分组动作，请导出 .bbmodel。</p>`,
+    true,
+  )
+  const size = $<HTMLSelectElement>('exportSize'),
+    format = $<HTMLSelectElement>('exportFormat')
+  const adjust = () => {
+    const gif = format.value === 'gif'
+    size.innerHTML = (gif ? [256, 384, 512, 768] : [256, 512, 1024, 1536, 2048, 3072, 4096])
+      .map(
+        (v) =>
+          `<option value="${v}" ${v === (gif ? 512 : format.value === 'sheet' ? 2048 : 1024) ? 'selected' : ''}>${v} px</option>`,
+      )
+      .join('')
+    updateExport(a)
   }
-  modal.close();notify(`已导出 ${w} × ${h} ${gif?'GIF':'PNG'}`)
- }finally{
-  fields.forEach(el=>el.disabled=false);cancel.hidden=true;label.textContent='下载作品'
-  a.exporting=false;a.syncModel();a.gizmo.configure(a.p);a.invalidate()
- }
+  const preview = () => {
+    const { w, h } = dimensions(a),
+      k = 320 / Math.max(w, h)
+    const el = $<HTMLCanvasElement>('thumbOut')
+    const transparent = $<HTMLInputElement>('alpha').checked
+    const project = structuredClone(a.p)
+    if (transparent) project.world.sky = 'clear'
+    else if (project.world.sky === 'clear') project.world.sky = 'gradient'
+    a.gizmo.group.visible = false
+    if (format.value === 'sheet')
+      drawSheet(a, project, 320, 128, $<HTMLInputElement>('stand').checked, el)
+    else a.stage.draw(project, w * k, h * k, false, el)
+    a.gizmo.configure(a.p)
+    a.invalidate()
+  }
+  format.onchange = () => {
+    adjust()
+    preview()
+  }
+  $('stand').onchange = preview
+  size.onchange = () => updateExport(a)
+  $('fps').onchange = () => updateExport(a)
+  $('alpha').onchange = preview
+  adjust()
+  preview()
+}
+let cancelled = false
+export const cancelOutput = () => (cancelled = true)
+export async function download(a: Studio) {
+  if (a.exporting) return
+  a.stop()
+  const { w, h } = dimensions(a),
+    gif = $<HTMLSelectElement>('exportFormat').value === 'gif',
+    fps = +$<HTMLSelectElement>('fps').value
+  const frames = gif ? Math.max(1, Math.ceil(a.clip.duration * fps)) : 1
+  const alpha = $<HTMLInputElement>('alpha').checked
+  if (gif && !Object.values(a.clip.tracks).some((t) => t.length > 1))
+    throw Error('先到动画工作区添加两个关键帧，或使用「生成挥手动画」')
+  if (frames > 360) throw Error('动画超过 360 帧，请降低帧率或缩短片段')
+  const max = a.stage.renderer.capabilities.maxTextureSize
+  if (Math.max(w, h) > max) throw Error('当前设备不支持这个尺寸，请降低分辨率')
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d', { willReadFrequently: gif })!
+  const file = safeName(a.p.name),
+    p = structuredClone(a.p),
+    modal = $<HTMLDialogElement>('modal')
+  if (alpha) p.world.sky = 'clear'
+  else if (p.world.sky === 'clear') p.world.sky = 'gradient'
+  const label = modal.querySelector<HTMLElement>('[data-act=download] span')!
+  const cancel = modal.querySelector<HTMLElement>('[data-act=cancelOutput]')!
+  cancel.hidden = false
+  const fields = modal.querySelectorAll<HTMLInputElement>(
+    'input,select,button:not([data-act=cancelOutput])',
+  )
+  fields.forEach((el) => (el.disabled = true))
+  cancelled = false
+  a.exporting = true
+  a.gizmo.group.visible = false
+  const render = () => a.stage.draw(p, w, h, false, canvas)
+  try {
+    if (!gif) {
+      const sheet = $<HTMLSelectElement>('exportFormat').value === 'sheet'
+      if (sheet) drawSheet(a, p, w, h, $<HTMLInputElement>('stand').checked, canvas)
+      else render()
+      saveFile(await png(canvas), file + (sheet ? '-四面展示' : '') + '.png')
+    } else {
+      const stream = GIFEncoder()
+      for (let frame = 0; frame < frames; frame++) {
+        if (cancelled) {
+          notify('已取消导出')
+          return
+        }
+        for (const n of p.parts) {
+          const obj = a.stage.model.nodes.get(n.id)
+          if (obj) place(obj, samplePart(n, a.clip, (frame / frames) * a.clip.duration))
+        }
+        render()
+        const data = ctx.getImageData(0, 0, w, h).data
+        const palette = quantize(data, alpha ? 255 : 256)
+        const indexed = applyPalette(data, palette)
+        if (alpha) {
+          palette.unshift([0, 0, 0])
+          for (let i = 0; i < indexed.length; i++) indexed[i] = data[i * 4 + 3] < 94 ? 0 : indexed[i] + 1
+        }
+        const unit = (a.clip.duration * 100) / frames
+        const delay = Math.max(20, (Math.round((frame + 1) * unit) - Math.round(frame * unit)) * 10)
+        stream.writeFrame(indexed, w, h, {
+          palette,
+          delay,
+          repeat: 0,
+          transparent: alpha,
+          transparentIndex: 0,
+          dispose: 2,
+        })
+        label.textContent = `正在渲染 ${frame + 1} / ${frames}`
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      }
+      stream.finish()
+      saveFile(
+        new Blob([stream.bytes()], { type: 'image/gif' }),
+        file + '-' + safeName(a.clip.name) + '.gif',
+      )
+    }
+    modal.close()
+    notify(`已导出 ${w} × ${h} ${gif ? 'GIF' : 'PNG'}`)
+  } finally {
+    fields.forEach((el) => (el.disabled = false))
+    cancel.hidden = true
+    label.textContent = '下载作品'
+    a.exporting = false
+    a.syncModel()
+    a.gizmo.configure(a.p)
+    a.invalidate()
+  }
 }

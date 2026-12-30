@@ -1,0 +1,109 @@
+import { mkdir, readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import assert from 'node:assert/strict'
+import { checkProject } from '../src/storage.ts'
+
+const modulePath = process.env.MCCAG_PLAYWRIGHT
+const { chromium } = await import(modulePath ? pathToFileURL(modulePath).href : 'playwright')
+const browser = await chromium.launch({
+  executablePath: process.env.MCCAG_CHROME || undefined,
+  args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'],
+})
+const page = await browser.newPage({ viewport: { width: 1440, height: 924 }, colorScheme: 'light' })
+page.setDefaultTimeout(18000)
+const errors = []
+page.on('pageerror', (e) => errors.push(e.message))
+page.on('console', (m) => {
+  if (m.type() === 'error') errors.push(m.text().slice(0, 240))
+})
+const click = (k) =>
+  page
+    .locator('[data-act="' + k + '"]')
+    .first()
+    .click()
+const field = async (key, value) => {
+  const input = page.locator('input[type=number][data-field="' + key + '"]')
+  await input.fill(String(value))
+  await input.blur()
+}
+const download = async (key, file) => {
+  const wait = page.waitForEvent('download', { timeout: 60000 })
+  await click(key)
+  const dl = await wait
+  await dl.saveAs(file)
+}
+const render = async (name, format, size) => {
+  await click('export')
+  await page.selectOption('#exportFormat', format)
+  await page.selectOption('#exportSize', String(size))
+  if (format === 'gif') await page.selectOption('#fps', '12')
+  await download('download', name)
+}
+const remember = async (name) => {
+  await click('shotDialog')
+  await page.locator('#shotName').fill(name)
+  await click('saveShot')
+}
+const shot = async (filename) => {
+  await page.locator('#toast').waitFor({ state: 'hidden' })
+  await page.mouse.move(2, 2)
+  await page.waitForTimeout(240)
+  await page.screenshot({ path: filename })
+}
+try {
+  await mkdir('work/showcase', { recursive: true })
+  await page.goto(pathToFileURL(resolve('release/MCCAG-3D.html')).href)
+  await page.waitForSelector('body[data-ready=true]')
+  await page.evaluate(() => document.fonts.ready)
+  if ((await page.locator('html').getAttribute('data-theme')) === 'night') await click('theme')
+  await shot('docs/studio.png')
+  await click('files')
+  await click('rename')
+  await page.fill('#projectName', '星翼晴空')
+  await click('confirmName')
+  await click('select:head')
+  await click('import')
+  await click('attach')
+  await page.locator('#input').setInputFiles(resolve('release/星翼王冠.bbmodel'))
+  await page.getByText('星翼王冠', { exact: true }).first().waitFor()
+  await click('tool:rotate')
+  await shot('work/showcase/edit.png')
+  await click('mode:photo')
+  await click('compose:full')
+  await render('release/星翼晴空-四面展示.png', 'sheet', 2048)
+  await render('work/showcase/sheet.png', 'sheet', 1024)
+  await click('frame:1:1')
+  await click('compose:full')
+  await remember('方形全身')
+  await click('compose:half')
+  await field('c.roll', -4)
+  await remember('半身头像')
+  await render('release/星翼晴空-半身.png', 'png', 1024)
+  await click('compose:face')
+  await click('lens:2')
+  await field('c.roll', -9)
+  await field('c.pitch', 26)
+  await field('c.yaw', -19)
+  await remember('鱼眼俯拍')
+  await render('release/星翼晴空-鱼眼.png', 'png', 1024)
+  await click('shot:0')
+  await click('mode:animate')
+  await click('wave')
+  await render('release/星翼晴空-挥手.gif', 'gif', 384)
+  await click('mode:photo')
+  await click('unfreeze')
+  await click('shot:1')
+  await shot('work/showcase/portrait.png')
+  await click('files')
+  const project = 'release/星翼晴空.mccag3d'
+  await download('save', project)
+  const result = checkProject(JSON.parse(await readFile(project, 'utf8')))
+  assert.equal(result.shots.length, 3)
+  assert.equal(result.clips[0].tracks.ra.length, 5)
+  assert.equal(result.name, '星翼晴空')
+  assert.deepEqual(errors, [])
+  console.log('通过 · 外置 .bbmodel 挂载、三个机位、四面展示图、半身照、鱼眼和挥手 GIF')
+} finally {
+  await browser.close()
+}
