@@ -1,6 +1,7 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
 import { add, clamp, descendants, node, one, round, sub, transform, uid, vec, zero } from './project.ts'
 import type { Clip, Key, Part, Project, Transform, V3 } from './project.ts'
+import { uniqueSources } from './provenance.ts'
 
 const rad = Math.PI / 180
 const matrix = (p: Transform) =>
@@ -48,6 +49,15 @@ export function reparent(p: Project, id: string, newParent: string | null) {
   const reconstructed = matrix(b)
   if (a.elements.some((v, i) => Math.abs(v - reconstructed.elements[i]) > 0.005))
     throw Error('上级缩放不均匀，请先将各轴设为相同比例')
+  // When a group is dissolved or a child is moved out of an imported model,
+  // keep the credits it used to inherit from its ancestors.
+  let ancestor = find(p, n.parent)
+  const inherited = [...(n.origins ?? [])]
+  while (ancestor && ancestor.id !== newParent) {
+    if (ancestor.origins) inherited.push(...ancestor.origins)
+    ancestor = find(p, ancestor.parent)
+  }
+  if (inherited.length) n.origins = uniqueSources(inherited)
   Object.assign(n, b)
   n.parent = newParent
 }

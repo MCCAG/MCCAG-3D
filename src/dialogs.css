@@ -94,3 +94,82 @@
   font-size: 12px;
   text-align: center;
 }
+.model-counts,
+.scope-set {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.model-counts {
+  justify-content: space-between;
+}
+.model-counts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.model-scope small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.extension-input span {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.file-note {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 10px 0 0;
+}
+.model-scope {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 11px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  cursor: pointer;
+}
+.model-scope input {
+  margin: 0;
+  accent-color: var(--blue);
+}
+.model-scope span {
+  min-width: 0;
+  font-weight: 600;
+}
+.model-scope small {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 400;
+  margin-top: 3px;
+}
+.model-scope:has(:checked) {
+  background: var(--tint);
+  border-color: var(--blue);
+  color: var(--strong);
+}
+.model-counts {
+  font-size: 12px;
+  margin: 16px 0;
+  color: var(--muted);
+  padding: 0 3px;
+}
+.extension-input {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+.extension-input input {
+  padding-right: 96px;
+}
+.extension-input span {
+  position: absolute;
+  right: 11px;
+  pointer-events: none;
+}

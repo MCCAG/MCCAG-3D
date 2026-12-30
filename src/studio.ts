@@ -2,8 +2,8 @@ import { find, keyframe, locked, pivot, samplePart } from './actions.ts'
 import { Stage } from './stage.ts'
 import { example, round, clamp } from './project.ts'
 import type { Project, Transform, Part } from './project.ts'
-import { session as s } from './session.ts'
-import { History, checkProject, getDraft, putDraft } from './storage.ts'
+import { captureWorkspace, restoreWorkspace, session as s } from './session.ts'
+import { History, checkProject, getDraft, putDraft, readProject } from './storage.ts'
 import { $, notify, button, esc } from './ui.ts'
 import { header, left, tools, axis, photoPanel, film, thumbnails } from './view.ts'
 import { modelPanel, paintPanel, paintBar, selection, timeline, updateVectors } from './panels.ts'
@@ -69,13 +69,19 @@ export class Studio {
     } catch {}
     document.documentElement.dataset.theme = s.theme
     let draft: Project | undefined
+    let workspace: unknown
     try {
       const data = await getDraft()
-      if (data) draft = checkProject(data)
+      if (data) {
+        const restored = readProject(data)
+        draft = restored.project
+        workspace = restored.workspace
+      }
     } catch {}
     if (draft) {
       this.p = draft
       this.resetSelection()
+      restoreWorkspace(this.p, workspace)
     }
     try {
       await this.stage.load(this.p)
@@ -83,6 +89,8 @@ export class Studio {
       if (!draft) throw e
       this.p = example(defaultSkin)
       this.resetSelection()
+      s.mode = 'photo'
+      s.tool = 'orbit'
       await this.stage.load(this.p)
       notify('无法读取旧草稿，已载入示例', true)
     }
@@ -107,6 +115,18 @@ export class Studio {
   }
   finish() {
     this.stage.remember(this.p)
+    const before = this.history.before
+    const w = this.p.world
+    if (
+      this.p.output &&
+      before &&
+      before.identity.projectId === this.p.identity.projectId &&
+      (w.sky !== before.world.sky ||
+        w.top !== before.world.top ||
+        w.bottom !== before.world.bottom ||
+        w.background !== before.world.background)
+    )
+      this.p.output.alpha = w.sky === 'clear'
     if (!this.history.commit(this.p)) return false
     this.persist()
     header(this.p, !!this.history.undo.length, !!this.history.redo.length)
@@ -120,7 +140,7 @@ export class Studio {
     clearTimeout(this.saving)
     this.saving = 0
     try {
-      await putDraft(this.p)
+      await putDraft(this.p, captureWorkspace(this.p))
     } catch {
       if (!this.failedSave) {
         notify('浏览器无法保存草稿，请用 Ctrl+S 下载工程', true)
@@ -165,7 +185,7 @@ export class Studio {
       if (this.busy) throw e
     }
   }
-  async replace(next: Project, mode: 'photo' | 'model' = 'model') {
+  async replace(next: Project, mode: 'photo' | 'model' = 'model', workspace?: unknown) {
     this.stop()
     this.begin()
     try {
@@ -176,6 +196,7 @@ export class Studio {
       s.mode = mode
       s.tool = mode === 'model' ? 'select' : 'orbit'
       s.tab = 'camera'
+      restoreWorkspace(next, workspace)
       this.finish()
       this.layout()
     } catch (e) {

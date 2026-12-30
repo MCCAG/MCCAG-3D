@@ -7,8 +7,12 @@ import { session as s } from './session.ts'
 import { $, notify } from './ui.ts'
 import { setField } from './fields.ts'
 import { cancelOutput } from './output.ts'
+import { installContext } from './context.ts'
+import { restoreAccent } from './themes.ts'
 
+window.addEventListener('contextmenu', (e) => e.preventDefault(), { capture: true })
 async function main() {
+  restoreAccent()
   const a = new Studio()
   await a.start()
   const act = (key: string, el?: HTMLElement) => {
@@ -34,6 +38,7 @@ async function main() {
     e.preventDefault()
     if ((e.target as HTMLElement).id === 'renameForm') act('confirmName')
     if ((e.target as HTMLElement).id === 'shotForm') act('saveShot')
+    if ((e.target as HTMLElement).id === 'modelForm') act('saveModel')
   })
   modal.addEventListener('cancel', (e) => {
     if (a.exporting) {
@@ -129,7 +134,8 @@ async function main() {
   })
   listenFiles(a)
   mapping(a)
-  pointer(a, (files) => importUserFiles(a, files))
+  const context = installContext(a)
+  pointer(a, (files) => importUserFiles(a, files), context)
   a.stage.canvas.addEventListener('webglcontextrestored', () => {
     a.invalidate()
     notify('已恢复 3D 预览')

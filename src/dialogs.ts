@@ -1,27 +1,30 @@
 import { $, button, showDialog, esc, popMenu } from './ui.ts'
+import { authorInput } from './nativeDialogs.ts'
 import type { Studio } from './studio.ts'
 export function filesMenu() {
   popMenu(
     $('fileMenu'),
-    button('rename', '重命名', 'Pencil') +
+    button('rename', '名称与署名', 'Pencil') +
       button('new', '新建工程', 'FilePlus2') +
       button('open', '打开工程', 'FolderOpen') +
       '<hr>' +
       button('save', '保存工程  Ctrl+S', 'Save') +
+      button('modelExport', '导出模型', 'FileBox') +
       button('saveBB', '导出 .bbmodel', 'Box') +
       button('export', '导出图片或动画', 'ImageDown'),
   )
 }
 export function rename(a: Studio) {
   showDialog(
-    '重命名工程',
-    `<form id="renameForm"><input aria-label="工程名" class="text-field" id="projectName" maxlength="70" value="${esc(a.p.name)}">${button('confirmName', '保存名称', 'Check', 'primary full space-top')}</form>`,
+    '名称与署名',
+    `<form id="renameForm"><label>工程名称<input aria-label="工程名" class="text-field" id="projectName" maxlength="70" value="${esc(a.p.name)}"></label>${authorInput(a.p.identity.author)}${button('confirmName', '保存', 'Check', 'primary full space-top')}</form>`,
   )
   $<HTMLInputElement>('projectName').select()
 }
 export function help() {
   const rows = [
     ['拖动空白位置', '旋转镜头', '鼠标右键拖动', '平移镜头'],
+    ['单击右键', '打开当前位置的菜单', 'Esc', '关闭菜单'],
     ['滚轮', '画面缩放', 'F', '画面居中'],
     ['V / W / E / R', '选择、移动、旋转、缩放', 'P', '编辑轴心'],
     ['Ctrl + 单击', '多选部件', 'Ctrl+G', '组合部件'],
@@ -44,6 +47,8 @@ export function help() {
   <p><b>做配件</b>　选中头部，点「＋」添加方块，调整尺寸，再点「镜像复制」。切到绘制，直接在方块上画。</p>
   <p><b>做动画</b>　在时间线上点一个时刻，移动或旋转部件。点击播放预览，也可以直接生成挥手动作，导出 GIF。</p>
   <p><b>拍摄</b>　先选镜头和画幅，再调灯光、背景。镜头预设旁的书签可以保存机位。使用透明背景可直接抠出角色。导出的作品不含编辑辅助线。</p>
+  <p><b>右键菜单</b>　右键单击画布、部件、贴图或时间线，菜单会随位置和工作区变化。悬停「主题」更换界面配色，悬停「背景」更换作品背景。</p>
+  <p><b>保存与分享</b>　用 .mccag3d 保留整个工作区。用 .mcmodel 只分享模型或选中的配件。右键点击模型或场景树中的部件，可以查看模型信息。</p>
   </div><h2>常用快捷键</h2><div class="keytable">${shortcuts}</div>
   <p class="dim">MCCAG 3D · 开发预览版　模型与贴图只保存在此浏览器。清理站点数据前，请下载 .mccag3d 工程。</p>`,
     true,

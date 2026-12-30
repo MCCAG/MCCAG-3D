@@ -34,7 +34,9 @@ async function compile() {
   const code = out.outputFiles[0].text
   const html = await read('src/index.html')
   const css = (
-    await Promise.all(['style', 'editor', 'dialogs'].map((name) => read('src/' + name + '.css')))
+    await Promise.all(
+      ['style', 'editor', 'dialogs', 'context'].map((name) => read('src/' + name + '.css')),
+    )
   ).join('\n')
   const name = 'studio-' + token(code) + '.js',
     sheet = 'studio-' + token(css) + '.css'

@@ -1,7 +1,9 @@
 import { drawSheet } from './sheet.ts'
+import { exportSizes, frameRates } from './project.ts'
+import type { OutputSettings } from './project.ts'
 import { samplePart } from './actions.ts'
 import { place } from './mesh.ts'
-import { session as s } from './session.ts'
+import { captureWorkspace, session as s } from './session.ts'
 import { $, button, showDialog, esc, notify } from './ui.ts'
 import { projectJSON, saveFile, safeName } from './storage.ts'
 import { toBB } from './blockbench.ts'
@@ -14,8 +16,12 @@ export function saveProject(a: Studio, bb = false) {
   if (bb) {
     const out = toBB(a.p, (color) => blankTexture('色块-' + color.slice(1) + '.png', 1, 1, color))
     saveFile(JSON.stringify(out), root + '.bbmodel')
-  } else saveFile(projectJSON(a.p), root + '.mccag3d')
-  notify(bb ? '已导出 Blockbench 方块工程' : '已下载工程与内嵌贴图')
+  } else {
+    a.stage.remember(a.p)
+    saveFile(projectJSON(a.p, captureWorkspace(a.p)), root + '.mccag3d')
+    a.persist()
+  }
+  notify(bb ? '已导出 Blockbench 方块工程' : '已保存完整工程')
 }
 export async function saveTexture(a: Studio) {
   const tile = a.stage.model.tiles.get(s.texture)
@@ -61,6 +67,7 @@ function updateExport(a: Studio) {
 }
 export function exportDialog(a: Studio) {
   a.stop()
+  const last = a.p.output
   const gif = s.mode === 'animate' && Object.values(a.clip.tracks).some((t) => t.length > 1)
   showDialog(
     '导出作品',
@@ -69,27 +76,27 @@ export function exportDialog(a: Studio) {
   <div class="exportFields">
    <label>文件格式<select id="exportFormat"><option value="png">PNG 静态图片</option><option value="sheet">四面展示图 PNG</option><option value="gif" ${gif ? 'selected' : ''}>GIF 循环动画</option></select></label>
    <label>长边尺寸<select id="exportSize"></select></label>
-   <label id="fpsBox" hidden>每秒帧数<select id="fps"><option>8</option><option selected>12</option><option>20</option><option>24</option></select></label>
-   <label class="row toggle" id="standBox" hidden>使用标准站姿<input id="stand" type="checkbox" checked></label>
-   <label class="row toggle">透明背景<input id="alpha" type="checkbox" ${a.p.world.sky === 'clear' ? 'checked' : ''}></label>
+   <label id="fpsBox" hidden>每秒帧数<select id="fps">${frameRates.map((n) => '<option ' + (n === (last?.fps ?? 12) ? 'selected' : '') + '>' + n + '</option>').join('')}</select></label>
+   <label class="row toggle" id="standBox" hidden>使用标准站姿<input id="stand" type="checkbox" ${last?.stand === false ? '' : 'checked'}></label>
+   <label class="row toggle">透明背景<input id="alpha" type="checkbox" ${(last?.alpha ?? a.p.world.sky === 'clear') ? 'checked' : ''}></label>
    <div class="row"><strong id="resolution"></strong><span class="dim" id="ratioLabel">${esc(a.p.camera.frame)}</span></div>
   </div>
  </div>
  <p class="dim" id="lengthInfo"></p>
  <div class="exportButtons">${button('download', '下载作品', 'Download', 'primary full')}${button('cancelOutput', '取消导出', 'X', 'outline full', '', 'hidden')}</div>
- <div class="save-options">${button('save', '保存完整工程', 'Save', 'secondary') + button('saveBB', '导出 .bbmodel', 'Box', 'outline')}</div>
- <p class="dim">保存 .mccag3d 工程可保留所有设置。要用 Blockbench 继续编辑方块、贴图和分组动作，请导出 .bbmodel。</p>`,
+ <div class="save-options">${button('save', '工程 .mccag3d', 'Save', 'secondary') + button('modelExport', '模型 .mcmodel', 'FileBox', 'secondary') + button('saveBB', '导出 .bbmodel', 'Box', 'outline')}</div>
+ <p class="dim">工程会保留场景、动画和工作区。模型可单独分享角色或配件。</p>`,
     true,
   )
   const size = $<HTMLSelectElement>('exportSize'),
     format = $<HTMLSelectElement>('exportFormat')
+  if (!gif && last?.format === 'sheet') format.value = 'sheet'
   const adjust = () => {
-    const gif = format.value === 'gif'
-    size.innerHTML = (gif ? [256, 384, 512, 768] : [256, 512, 1024, 1536, 2048, 3072, 4096])
-      .map(
-        (v) =>
-          `<option value="${v}" ${v === (gif ? 512 : format.value === 'sheet' ? 2048 : 1024) ? 'selected' : ''}>${v} px</option>`,
-      )
+    const kind = format.value as OutputSettings['format']
+    const preferred =
+      last?.format === kind ? last.size : kind === 'gif' ? 512 : kind === 'sheet' ? 2048 : 1024
+    size.innerHTML = exportSizes[kind]
+      .map((v) => `<option value="${v}" ${v === preferred ? 'selected' : ''}>${v} px</option>`)
       .join('')
     updateExport(a)
   }
@@ -196,6 +203,14 @@ export async function download(a: Studio) {
         file + '-' + safeName(a.clip.name) + '.gif',
       )
     }
+    a.p.output = {
+      format: $<HTMLSelectElement>('exportFormat').value as OutputSettings['format'],
+      size: +$<HTMLSelectElement>('exportSize').value,
+      fps,
+      alpha,
+      stand: $<HTMLInputElement>('stand').checked,
+    }
+    a.persist()
     modal.close()
     notify(`已导出 ${w} × ${h} ${gif ? 'GIF' : 'PNG'}`)
   } finally {

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { camera, example, one, zero, node, boxUV } from '../src/project.ts'
-import { checkProject, projectJSON, History } from '../src/storage.ts'
+import { checkProject, projectJSON, readProject, History } from '../src/storage.ts'
 import {
   pivot,
   reparent,
@@ -19,7 +19,7 @@ const data =
 const build = () => example(data)
 test('示例工程可以无损保存和打开', () => {
   const p = build()
-  assert.deepEqual(checkProject(JSON.parse(projectJSON(p))), p)
+  assert.deepEqual(readProject(JSON.parse(projectJSON(p))).project, p)
   const h = new History()
   h.begin(p)
   p.camera.lens = 65

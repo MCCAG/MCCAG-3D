@@ -13,10 +13,15 @@ interface Drag {
   y: number
   camera: CameraState
   moved: boolean
+  right: boolean
   op: 'rotate' | 'pan' | 'zoom' | 'paint' | 'atlas'
   alt: boolean
 }
-export function pointer(a: Studio, importFiles: (files: File[]) => Promise<void>) {
+export function pointer(
+  a: Studio,
+  importFiles: (files: File[]) => Promise<void>,
+  context: (e: PointerEvent) => void,
+) {
   const scene = a.stage.canvas
   let drag: Drag | undefined,
     dragItem = '',
@@ -95,6 +100,7 @@ export function pointer(a: Studio, importFiles: (files: File[]) => Promise<void>
     if (!e.isPrimary || drag || a.exporting || a.busy) return
     const atlas = (e.target as HTMLElement).id === 'textureCanvas'
     if (!atlas && e.target !== scene) return
+    if (atlas && e.button !== 0) return
     finishWheel()
     if (a.gizmo.controls.dragging) return
     e.preventDefault()
@@ -114,6 +120,7 @@ export function pointer(a: Studio, importFiles: (files: File[]) => Promise<void>
       camera: { ...a.p.camera },
       op,
       moved: false,
+      right: e.button === 2,
       alt: e.altKey,
     }
     ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
@@ -169,6 +176,12 @@ export function pointer(a: Studio, importFiles: (files: File[]) => Promise<void>
       left(a.p)
       a.invalidate()
     } else if (last.moved) a.finish()
+    else if (
+      e.type === 'pointerup' &&
+      last.right &&
+      Math.hypot(e.clientX - last.x, e.clientY - last.y) < 3
+    )
+      context(e)
     else if (e.type === 'pointerup' && last.op === 'rotate' && s.mode !== 'paint') {
       const hit = hitTest(a.stage, a.p, e)
       if (hit) {

@@ -221,7 +221,7 @@ export function photoPanel(p: Project) {
    ['solid', '纯色'],
    ['clear', '透明'],
  ])}
- <div class="color-options">${palettes.map(([name, a, b], i) => `<button data-act="palette:${i}" title="${name}" class="${a === w.top && b === w.bottom ? 'on' : ''}"><i style="background:linear-gradient(${a},${b})"></i>${name}</button>`).join('')}</div>
+ <div class="color-options">${palettes.map(([name, a, b], i) => `<button data-act="palette:${i}" title="${name}" class="${a === w.top && b === w.bottom && w.sky !== 'image' && w.sky !== 'clear' ? 'on' : ''}"><i style="background:linear-gradient(${a},${b})"></i>${name}</button>`).join('')}</div>
  ${colorField('w.top', w.sky === 'solid' ? '背景色' : '顶部颜色', w.top)}${w.sky === 'solid' ? '' : colorField('w.bottom', '底部颜色', w.bottom)}
  ${w.sky === 'sky' ? toggle('w.clouds', '像素云朵', w.clouds) : ''}</section>
  <section>${title('自定义背景')}${button('background', w.background ? '更换背景图片' : '导入背景图片', 'ImagePlus', 'secondary full')}${w.background ? button('removeBg', '移除背景图片', 'Trash2', 'quiet full') : ''}</section>

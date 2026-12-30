@@ -2,7 +2,10 @@ import { session as s } from './session.ts'
 import { blank, node, example, uid } from './project.ts'
 import { imageFile, applySkin, analyzeSkin, blankTexture } from './images.ts'
 import { $, button, showDialog, esc, notify } from './ui.ts'
-import { checkProject, fileLimit, parseData } from './storage.ts'
+import { fileLimit, parseData, readProject } from './storage.ts'
+import { readModel } from './mcmodel.ts'
+import { nativeKind } from './provenance.ts'
+import { imageOf } from './mesh.ts'
 import { fromBedrock, isBedrock } from './bedrock.ts'
 import { fromBB } from './blockbench.ts'
 import type { Imported } from './blockbench.ts'
@@ -13,7 +16,7 @@ declare const __CROWN__: string
 export async function crownSample(a: Studio) {
   if (!find(a.p, 'head')) throw Error('请先导入玩家皮肤')
   const item = fromBB(JSON.parse(__CROWN__), '星翼王冠.bbmodel')
-  await appendBB(a, item, 'head')
+  await appendModel(a, item, 'head')
   a.stage.fit()
   a.stage.remember(a.p)
   a.persist()
@@ -30,7 +33,7 @@ export function chooser(mode: InputKind) {
     mode === 'background'
       ? '.png,.jpg,.jpeg,.webp'
       : el.multiple
-        ? '.bbmodel,.mccag3d,.json,.png'
+        ? '.mcmodel,.mccag3d,.bbmodel,.json,.png'
         : '.png'
   el.click()
 }
@@ -39,14 +42,14 @@ export function importDialog(a: Studio) {
     a.current?.kind === 'group' ? a.current : a.p.parts.find((n) => n.id === a.current?.parent)
   showDialog(
     '导入模型',
-    `<p class="intro">导入 Blockbench 方块模型或基岩版 .geo.json。外部 PNG 可以与模型一起拖到画布。</p>
+    `<p class="intro">打开 <b>.mccag3d</b> 继续编辑完整工程，或导入 <b>.mcmodel</b> 模型和配件。</p>
  <div class="import-list">
   ${button('open', '打开为新工程', 'FolderOpen', 'primary full')}
   ${button('append', '添加到当前场景', 'Boxes', 'secondary full')}
   ${find(a.p, 'head') ? button('crown', '试戴示例配件 · 星翼王冠', 'Crown', 'outline full') : ''}
   ${target ? button('attach', '挂到「' + target.name + '」', 'Link', 'outline full') : ''}
  </div>
- <p class="dim">支持 .bbmodel 4.x / 5.x 方块、分组、PNG 贴图和数值关键帧，以及完整的 .mccag3d 工程。模型只在当前浏览器处理。</p>`,
+ <p class="dim">也支持 Blockbench .bbmodel 和基岩版 .geo.json。外部 PNG 可随模型一起拖入。文件只在本地处理。</p>`,
   )
 }
 let attachID: string | null = null
@@ -82,13 +85,15 @@ export async function newProject(a: Studio, action: string) {
   await a.replace(p, action === 'newPlayer' ? 'photo' : 'model')
   if (action === 'newModel') a.select(p.parts[1].id)
 }
-async function appendBB(a: Studio, loaded: Imported, parent: string | null) {
+async function appendModel(a: Studio, loaded: Imported, parent: string | null) {
   const { project: b } = loaded
   if (parent && locked(a.p, find(a.p, parent))) throw Error('请先解锁要挂载的分组')
   if (a.p.textures.length + b.textures.length > 64) throw Error('贴图超过 64 张，请清理当前工程再试')
   const roots = b.parts.filter((n) => !n.parent)
   const single = roots.length === 1 && roots[0].kind === 'group' && roots[0].pos.every((v) => v === 0)
   const group = single ? roots[0] : node(b.name)
+  if (a.p.parts.length + b.parts.length + (single ? 0 : 1) > 1024)
+    throw Error('合并后将超过 1024 个部件，请先拆分模型')
   group.parent = parent
   if (parent === 'head') group.pos = [0, 8, 0]
   if (!single) for (const n of roots) n.parent = group.id
@@ -100,6 +105,7 @@ async function appendBB(a: Studio, loaded: Imported, parent: string | null) {
       a.p.textures.push(...b.textures)
       for (const c of b.clips) if (Object.keys(c.tracks).length) a.p.clips.push(c)
       s.selected = group.id
+      s.extra.clear()
       if (parent) s.collapsed.delete(parent)
       s.texture = b.textures[0]?.id || s.texture
       s.mode = 'model'
@@ -115,17 +121,23 @@ export async function importUserFiles(a: Studio, files: File[], mode: InputKind 
   a.stop()
   a.busy = true
   try {
-    const models = files.filter((f) => /\.(bbmodel|json|mccag3d)$/i.test(f.name))
+    const models = files.filter((f) => /\.(bbmodel|json|mcmodel|mccag3d)$/i.test(f.name))
     if (models.length > 1) throw Error('请一次打开一个模型文件')
     const file = models[0] || files[0]
     let message = ''
     if (models.length) {
       const data = parseData(await file.text())
-      if (/\.mccag3d$/i.test(file.name) || (data as { v?: number })?.v === 1) {
+      const native = nativeKind(data, file.name)
+      if (native === 'mccag3d') {
         if (mode === 'append') throw Error('完整工程请使用「打开为新工程」')
-        const p = checkProject(data)
-        await a.replace(p, p.parts.some((n) => n.role === 'player') ? 'photo' : 'model')
+        const { project: p, workspace } = readProject(data)
+        await a.replace(p, p.parts.some((n) => n.role === 'player') ? 'photo' : 'model', workspace)
         message = '工程已打开'
+      } else if (native === 'mcmodel') {
+        const project = readModel(data, mode === 'append')
+        if (mode === 'append') await appendModel(a, { project, warnings: [] }, attachID)
+        else await a.replace(project)
+        message = '已导入模型「' + project.name + '」'
       } else {
         const imgs = new Map<string, string>()
         for (const f of files)
@@ -138,7 +150,7 @@ export async function importUserFiles(a: Studio, files: File[], mode: InputKind 
               (w, h) => blankTexture('待替换纹理.png', w, h, '#c4daf5').src,
             )
           : fromBB(data, file.name, imgs)
-        if (mode === 'append') await appendBB(a, loaded, attachID)
+        if (mode === 'append') await appendModel(a, loaded, attachID)
         else await a.replace(loaded.project)
         const count = loaded.project.parts.filter((n) => n.kind === 'cube').length
         message =
@@ -146,13 +158,12 @@ export async function importUserFiles(a: Studio, files: File[], mode: InputKind 
       }
     } else if (mode === 'background' || /\.(jpg|jpeg|webp)$/i.test(file.name)) {
       const { src } = await imageFile(file, 'background')
+      const image = await imageOf(src)
       await a.commit(() => {
         a.p.world.background = src
         a.p.world.sky = 'image'
-        s.mode = 'photo'
-        s.tab = 'bg'
-        s.tool = 'orbit'
-      }, 'fit')
+        a.stage.image = image
+      })
       message = '已设置背景'
     } else if (
       mode === 'texture' ||

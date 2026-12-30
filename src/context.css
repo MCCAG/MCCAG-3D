@@ -1,0 +1,199 @@
+:root[data-accent] {
+  --blue: var(--accent-day);
+  --strong: var(--accent-text);
+  --button-a: color-mix(in srgb, var(--accent-day), white 12%);
+  --button-b: color-mix(in srgb, var(--accent-day), var(--accent-text) 47%);
+}
+:root[data-accent][data-theme='night'] {
+  --blue: var(--accent-night);
+  --strong: color-mix(in srgb, var(--blue), white 22%);
+}
+:root[data-accent]:not([data-accent='sky']) {
+  --page: color-mix(in srgb, var(--blue) 8%, #fcfdff);
+  --panel: color-mix(in srgb, var(--blue) 5%, white);
+  --tint: color-mix(in srgb, var(--blue) 12%, white);
+  --border: color-mix(in srgb, var(--blue) 15%, #f5f7fa);
+  --track: color-mix(in srgb, var(--blue) 14%, #f7f9fb);
+  --line: color-mix(in srgb, var(--blue) 10%, #fafbfe);
+}
+:root[data-accent]:not([data-accent='sky'])[data-theme='night'] {
+  --page: color-mix(in srgb, var(--blue) 6%, #111725);
+  --surface: color-mix(in srgb, var(--blue) 7%, #1c2435);
+  --panel: color-mix(in srgb, var(--blue) 6%, #141f31);
+  --tint: color-mix(in srgb, var(--blue) 20%, var(--panel));
+  --border: color-mix(in srgb, var(--blue) 18%, #25334b);
+  --line: color-mix(in srgb, var(--blue) 15%, #1e293b);
+  --track: var(--border);
+}
+:root[data-accent]:not([data-accent='sky']) .primary {
+  background: linear-gradient(115deg, var(--button-a), var(--button-b));
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--blue) 20%, transparent);
+}
+:root[data-accent]:not([data-accent='sky']) .primary:hover {
+  background: var(--accent-text);
+}
+.quick.panel {
+  position: fixed;
+  width: 208px;
+  z-index: 80;
+  padding: 6px;
+  overflow: visible;
+  border-radius: 13px;
+  outline: none;
+  box-shadow:
+    0 8px 26px #132b5621,
+    0 2px 6px #253c5d12;
+  text-align: left;
+  user-select: none;
+}
+.quick-title {
+  font-weight: 550;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 4px 10px 7px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.quick hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 5px;
+}
+.quick-row {
+  position: relative;
+}
+.quick-row > button {
+  padding: 0 10px;
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  height: 33px;
+  font-size: 13px;
+  border-radius: 7px;
+  text-align: left;
+  justify-content: flex-start;
+}
+.quick-row button > span {
+  flex: 1;
+}
+.quick-row button > svg:first-child {
+  color: var(--muted);
+}
+.quick-row button > svg:last-child {
+  color: var(--blue);
+}
+.quick-row > button[aria-expanded='true'],
+.quick-row > button[aria-checked='true'],
+.quick-row > button:focus-visible {
+  color: var(--strong);
+  background: var(--tint);
+  outline: none;
+}
+.quick-row button:hover > svg:first-child {
+  color: inherit;
+}
+.quick-row .danger,
+.quick-row .danger svg:first-child {
+  color: #db526a;
+}
+.quick-row .danger:hover {
+  background: #e3527418;
+}
+.quick-row .dot {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--dot);
+  box-shadow: inset 0 0 0 1px #0000000a;
+}
+.quick-row kbd {
+  font:
+    12px system-ui,
+    sans-serif;
+  color: var(--muted);
+}
+.quick.panel.flyout {
+  position: absolute;
+  top: -6px;
+  left: calc(100% + 6px);
+  width: 164px;
+  z-index: 1;
+}
+.quick .flyout::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  right: 100%;
+}
+.quick .flyout.leftwards {
+  left: auto;
+  right: calc(100% + 6px);
+}
+.quick .flyout.leftwards::before {
+  right: auto;
+  left: 100%;
+}
+@media (max-height: 610px) {
+  .quick-row > button {
+    height: 29px;
+  }
+  .quick hr {
+    margin: 3px;
+  }
+}
+.model-info {
+  user-select: text;
+}
+.model-info h3 {
+  font-size: 18px;
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.model-info p {
+  margin: 5px 0 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.model-info dl {
+  display: grid;
+  grid-template-columns: 68px 1fr;
+  align-items: baseline;
+  font-size: 13px;
+  margin: 0;
+  padding: 13px 15px;
+  gap: 8px;
+  background: var(--panel);
+  border-radius: 12px;
+}
+.model-info dt {
+  color: var(--muted);
+}
+.model-info dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.model-info code {
+  font:
+    12px/1.5 Consolas,
+    monospace;
+  color: var(--ink);
+}
+.model-info details {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.model-info summary {
+  cursor: pointer;
+  color: var(--strong);
+  padding: 4px;
+}
+.model-info .copy-text {
+  width: 100%;
+  height: 104px;
+  background: var(--panel);
+  color: var(--text);
+}

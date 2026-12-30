@@ -23,6 +23,7 @@ import {
 } from './files.ts'
 import { cancelOutput, download, exportDialog, saveProject, saveTexture } from './output.ts'
 import { unwrap } from './paint.ts'
+import { inputAuthor, modelDialog, saveModel } from './nativeDialogs.ts'
 
 const lights = [
   [108, 100, -37, 50, '#fff6ea'],
@@ -94,6 +95,7 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
       'export',
       'save',
       'saveBB',
+      'saveModel',
       'attach',
       'open',
       'append',
@@ -129,8 +131,13 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
     case 'confirmName': {
       const name = $<HTMLInputElement>('projectName').value.trim()
       if (!name) throw Error('请输入工程名')
+      const author = inputAuthor()
       modal.close()
-      await a.commit(() => (p.name = name))
+      await a.commit(() => {
+        p.name = name
+        if (author) p.identity.author = author
+        else delete p.identity.author
+      })
       return
     }
     case 'new':
@@ -160,6 +167,12 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
       return
     case 'save':
       saveProject(a)
+      return
+    case 'modelExport':
+      modelDialog(a, v === 'selection')
+      return
+    case 'saveModel':
+      saveModel(a)
       return
     case 'saveBB':
       saveProject(a, true)
@@ -309,7 +322,7 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
         Object.assign(w, {
           top,
           bottom,
-          sky: i === 0 ? 'sky' : w.sky === 'solid' ? 'solid' : 'gradient',
+          sky: i === 0 ? 'sky' : top === bottom ? 'solid' : 'gradient',
         })
       })
       return

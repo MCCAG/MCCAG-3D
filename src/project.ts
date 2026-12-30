@@ -21,6 +21,21 @@ export interface Transform {
   rot: V3
   scale: V3
 }
+export interface ProjectIdentity {
+  projectId: string
+  createdAt: string
+  author?: string
+}
+export interface ModelIdentity {
+  modelId: string
+  sourceProjectId: string
+  author?: string
+}
+export interface ModelSource extends ModelIdentity {
+  name: string
+  version?: string
+  savedAt?: string
+}
 export interface Part extends Transform {
   id: string
   name: string
@@ -34,6 +49,7 @@ export interface Part extends Transform {
   color: string
   faces: FaceMap
   role?: string
+  origins?: ModelSource[]
 }
 export interface CameraState {
   kind: 'perspective' | 'ortho'
@@ -81,9 +97,24 @@ export interface Shot {
   camera: CameraState
   framing: Framing
 }
+export const exportSizes = {
+  png: [256, 512, 1024, 1536, 2048, 3072, 4096],
+  sheet: [256, 512, 1024, 1536, 2048, 3072, 4096],
+  gif: [256, 384, 512, 768],
+}
+export const frameRates = [8, 12, 20, 24]
+export interface OutputSettings {
+  format: keyof typeof exportSizes
+  size: number
+  fps: number
+  alpha: boolean
+  stand: boolean
+}
 export interface Project {
   v: 1
   name: string
+  identity: ProjectIdentity
+  output?: OutputSettings
   shots?: Shot[]
   relief?: boolean
   framing?: Framing
@@ -169,9 +200,13 @@ export function world(): World {
 export function emptyClip(name = '动作 1'): Clip {
   return { id: uid(), name, duration: 2, tracks: {} }
 }
+export function newIdentity(): ProjectIdentity {
+  return { projectId: uid(), createdAt: new Date().toISOString() }
+}
 export function blank(): Project {
   return {
     v: 1,
+    identity: newIdentity(),
     relief: true,
     name: '未命名作品',
     parts: [],

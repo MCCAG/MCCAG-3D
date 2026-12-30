@@ -1,4 +1,5 @@
-import type { Side } from './project.ts'
+import { clamp, faces } from './project.ts'
+import type { Project, Side } from './project.ts'
 export type Mode = 'model' | 'paint' | 'animate' | 'photo'
 export type Tool =
   | 'select'
@@ -34,4 +35,64 @@ export const session = {
   snap: true,
   theme: 'day',
   objectSpace: 'local' as 'local' | 'world',
+}
+
+// File state is explicit. Theme, transient playback and the undo stack stay on this device.
+export function captureWorkspace(p: Project) {
+  const s = session
+  return {
+    mode: s.mode,
+    tool: s.tool,
+    tab: s.tab,
+    selected: s.selected,
+    extra: [...s.extra],
+    collapsed: [...s.collapsed],
+    texture: s.texture,
+    face: s.face,
+    ink: s.ink,
+    radius: s.radius,
+    mirror: s.mirror,
+    uvGrid: s.uvGrid,
+    guides: s.guides,
+    clip: p.clips[s.activeClip]?.id ?? p.clips[0].id,
+    time: s.time,
+    loop: s.loop,
+    snap: s.snap,
+    objectSpace: s.objectSpace,
+  }
+}
+export type Workspace = ReturnType<typeof captureWorkspace>
+const toolsByMode: Record<Mode, Tool[]> = {
+  photo: ['orbit', 'pan', 'zoom'],
+  model: ['select', 'move', 'rotate', 'scale', 'pivot'],
+  paint: ['pen', 'rubber', 'fill', 'pick'],
+  animate: ['rotate', 'move', 'scale', 'select'],
+}
+export function restoreWorkspace(p: Project, state: unknown) {
+  const w = state as Workspace
+  if (!w || typeof w.mode !== 'string' || !Object.hasOwn(toolsByMode, w.mode)) return
+  const s = session
+  const ids = new Set(p.parts.map((n) => n.id))
+  const existing = (list: string[]) =>
+    new Set(Array.isArray(list) ? list.slice(0, 1024).filter((id) => ids.has(id)) : [])
+  s.mode = w.mode
+  s.tool = toolsByMode[w.mode].includes(w.tool) ? w.tool : toolsByMode[w.mode][0]
+  s.tab = ['light', 'bg'].includes(w.tab) ? w.tab : 'camera'
+  if (ids.has(w.selected)) s.selected = w.selected
+  s.extra = s.mode === 'model' ? existing(w.extra) : new Set()
+  s.extra.delete(s.selected)
+  if (Array.isArray(w.collapsed)) s.collapsed = existing(w.collapsed)
+  if (p.textures.some((t) => t.id === w.texture)) s.texture = w.texture
+  if (faces.includes(w.face)) s.face = w.face
+  if (typeof w.ink === 'string' && /^#[a-f0-9]{6}$/i.test(w.ink)) s.ink = w.ink
+  if (Number.isInteger(w.radius)) s.radius = clamp(w.radius, 1, 16)
+  for (const key of ['loop', 'mirror', 'uvGrid', 'guides', 'snap'] as const)
+    if (typeof w[key] === 'boolean') s[key] = w[key]
+  s.objectSpace = w.objectSpace === 'world' ? 'world' : 'local'
+  s.activeClip = Math.max(
+    0,
+    p.clips.findIndex((c) => c.id === w.clip),
+  )
+  s.time = Number.isFinite(w.time) ? clamp(w.time, 0, p.clips[s.activeClip].duration) : 0
+  s.playing = false
 }

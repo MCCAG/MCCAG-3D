@@ -1,5 +1,7 @@
 import type { Project, CameraState, Framing } from './project.ts'
-import { faces } from './project.ts'
+import { faces, newIdentity, exportSizes, frameRates } from './project.ts'
+import { credit, encodeFile, headerFor, readHeader, validIdentity, validOrigins } from './provenance.ts'
+import type { Workspace } from './session.ts'
 export const fileLimit = 32 * 1024 * 1024
 export function safeName(title: string) {
   return (
@@ -21,7 +23,8 @@ export function saveFile(data: Blob | string, filename: string, mime = 'applicat
   setTimeout(() => URL.revokeObjectURL(url), 60000)
 }
 export function parseData(text: string) {
-  if (text.length > fileLimit) throw Error('工程超过 32 MB，请先压缩贴图')
+  if (text.length > fileLimit || new Blob([text]).size > fileLimit)
+    throw Error('文件超过 32 MB，请先压缩贴图')
   try {
     return JSON.parse(text.replace(/^\uFEFF/, '')) as unknown
   } catch {
@@ -45,6 +48,8 @@ export function checkProject(value: unknown): Project {
   function check(valid: unknown, field = '文件'): asserts valid {
     if (!valid) throw Error('无法读取工程，请检查' + field)
   }
+  const meta = readHeader(value)
+  if (meta && meta.format !== 'mccag3d') throw Error('请将 .mcmodel 作为模型打开')
   const p = value as Project
   const id = (v: string) =>
     typeof v === 'string' && /^[A-Za-z0-9_-]{1,95}$/.test(v) && !(v in Object.prototype)
@@ -64,6 +69,27 @@ export function checkProject(value: unknown): Project {
       Array.isArray(p.textures) &&
       p.textures.length <= 64,
     '版本或部件数量',
+  )
+  // Original 0.1 projects and local drafts predate the file header.
+  if (!meta && p.identity === undefined) p.identity = newIdentity()
+  check(validIdentity(p.identity), '工程来源')
+  const out = p.output
+  if (out !== undefined)
+    check(
+      out &&
+        typeof out.format === 'string' &&
+        Object.hasOwn(exportSizes, out.format) &&
+        exportSizes[out.format].includes(out.size) &&
+        frameRates.includes(out.fps) &&
+        typeof out.stand === 'boolean' &&
+        typeof out.alpha === 'boolean',
+      '出图设置',
+    )
+  check(
+    label(p.pose) &&
+      typeof p.slim === 'boolean' &&
+      (p.relief === undefined || typeof p.relief === 'boolean'),
+    '模型设置',
   )
   const textures = new Set<string>()
   let pixels = 0
@@ -102,6 +128,7 @@ export function checkProject(value: unknown): Project {
       [n.hidden, n.locked].every((x) => typeof x === 'boolean') && (!n.role || id(n.role)),
       '部件属性',
     )
+    check(n.origins === undefined || validOrigins(n.origins), '模型来源')
     check(n.faces && typeof n.faces === 'object' && !Array.isArray(n.faces), '方块面')
     for (const [name, f] of Object.entries(n.faces)) {
       check(
@@ -109,6 +136,7 @@ export function checkProject(value: unknown): Project {
           f &&
           vector(f.uv, 4) &&
           (!f.texture || textures.has(f.texture)) &&
+          (f.off === undefined || typeof f.off === 'boolean') &&
           (!f.rotation || [90, 180, 270].includes(f.rotation)),
         'UV 映射',
       )
@@ -154,6 +182,7 @@ export function checkProject(value: unknown): Project {
   check(
     w &&
       ['sky', 'gradient', 'solid', 'image', 'clear'].includes(w.sky) &&
+      [w.grid, w.shadow, w.clouds].every((x) => typeof x === 'boolean') &&
       hex(w.top) &&
       hex(w.bottom) &&
       hex(w.lightColor) &&
@@ -165,16 +194,20 @@ export function checkProject(value: unknown): Project {
   )
   if (w.background) pngSize(w.background)
   check(Array.isArray(p.clips) && p.clips.length > 0 && p.clips.length <= 128, '动画')
+  const clipIds = new Set<string>()
   for (const clip of p.clips) {
     check(
       clip &&
         id(clip.id) &&
+        !clipIds.has(clip.id) &&
         label(clip.name) &&
         num(clip.duration, 0.05, 600) &&
         clip.tracks &&
-        typeof clip.tracks === 'object',
+        typeof clip.tracks === 'object' &&
+        !Array.isArray(clip.tracks),
       '动画片段',
     )
+    clipIds.add(clip.id)
     for (const [key, track] of Object.entries(clip.tracks)) {
       check(parents.has(key) && Array.isArray(track) && track.length <= 4000, '动画轨道')
       let prev = -1
@@ -193,11 +226,39 @@ export function checkProject(value: unknown): Project {
   }
   return p
 }
-export function projectJSON(p: Project) {
+function content(p: Project) {
+  const { v, parts, textures, pose, slim, relief, clips, camera, world, shots, framing, still } = p
+  return {
+    v,
+    pose,
+    slim,
+    ...(relief !== undefined ? { relief } : {}),
+    ...(p.output ? { output: p.output } : {}),
+    camera,
+    ...(framing ? { framing } : {}),
+    ...(shots ? { shots } : {}),
+    ...(still ? { still } : {}),
+    parts,
+    clips,
+    textures,
+    world,
+  }
+}
+export function readProject(data: unknown) {
+  const p = checkProject(data)
+  const { projectId, createdAt, author } = p.identity
+  const project: Project = {
+    name: p.name,
+    identity: { projectId, createdAt, ...credit(author) },
+    ...content(p),
+  }
+  return { project, workspace: (data as { workspace?: unknown }).workspace }
+}
+export function projectJSON(p: Project, workspace?: Workspace) {
   checkProject(p)
-  const json = JSON.stringify(p)
-  if (json.length > fileLimit) throw Error('工程超过 32 MB，请先缩小背景图片')
-  return json
+  const { projectId, createdAt, author } = p.identity
+  const header = headerFor('mccag3d', p.name, { projectId, createdAt, ...credit(author) }, p.parts)
+  return encodeFile(header, { workspace, ...content(p) }, fileLimit)
 }
 // Texture strings are immutable. Keep them shared across camera-only undo steps.
 export function snapshot(p: Project): Project {
@@ -271,7 +332,7 @@ function openDB() {
     })
   return database
 }
-export async function getDraft(): Promise<Project | undefined> {
+export async function getDraft(): Promise<(Project & { workspace?: Workspace }) | undefined> {
   const db = await openDB()
   return new Promise((resolve, reject) => {
     const get = db.transaction('draft', 'readonly').objectStore('draft').get('latest')
@@ -279,13 +340,13 @@ export async function getDraft(): Promise<Project | undefined> {
     get.onerror = () => reject(get.error)
   })
 }
-export async function putDraft(p: Project) {
+export async function putDraft(p: Project, workspace: Workspace) {
   const db = await openDB()
   return new Promise<void>((resolve, reject) => {
     const tx = db.transaction('draft', 'readwrite')
     tx.oncomplete = () => resolve()
     tx.onabort = () => reject(tx.error)
     tx.onerror = () => reject(tx.error)
-    tx.objectStore('draft').put(p, 'latest')
+    tx.objectStore('draft').put({ ...p, workspace }, 'latest')
   })
 }

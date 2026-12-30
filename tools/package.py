@@ -51,9 +51,17 @@ def site() -> None:
 def examples() -> None:
     names = ["星翼晴空-四面展示.png", "星翼晴空-半身.png", "星翼晴空-鱼眼.png", "星翼晴空-挥手.gif"]
     project = RELEASE / "星翼晴空.mccag3d"
-    assert len(json.loads(project.read_text(encoding="utf8"))["shots"]) == 3
+    model = RELEASE / "星翼王冠.mcmodel"
+    scene = json.loads(project.read_text(encoding="utf8"))
+    accessory = json.loads(model.read_text(encoding="utf8"))
+    assert len(scene["shots"]) == 3
+    assert scene["format"] == "mccag3d" and accessory["format"] == "mcmodel"
+    assert scene["identity"]["projectId"] == accessory["identity"]["sourceProjectId"]
+    assert scene["generator"] == accessory["generator"] and scene["generator"]["version"] == VERSION
+    assert len(accessory["textures"]) == 1 and not {"camera", "world", "clips", "shots"}.intersection(accessory)
     items = {
         "MCCAG-3D.html": RELEASE / "MCCAG-3D.html",
+        "星翼王冠.mcmodel": model,
         "使用说明.txt": ROOT / "docs" / "quickstart.txt",
         "星翼晴空.mccag3d": project,
         "星翼王冠.bbmodel": RELEASE / "星翼王冠.bbmodel",
