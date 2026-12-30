@@ -1,4 +1,4 @@
-import { $, esc, icon } from './ui.ts'
+import { $, esc, icon, watchPopupViewport } from './ui.ts'
 import type { Icon } from './ui.ts'
 
 export type MenuAction = () => unknown
@@ -181,7 +181,7 @@ export function installMenu(report: (e: unknown) => unknown) {
     },
     true,
   )
-  window.addEventListener('resize', () => close())
+  const rememberViewport = watchPopupViewport(close)
   window.addEventListener('blur', () => close())
   document.addEventListener('wheel', () => close(), { passive: true })
   modal.addEventListener('close', () => close())
@@ -197,6 +197,7 @@ export function installMenu(report: (e: unknown) => unknown) {
     contents(menu, items)
     ;(modal.open ? modal : document.body).append(menu)
     menu.hidden = false
+    rememberViewport()
     menu.style.left = Math.max(7, Math.min(x + 2, innerWidth - menu.offsetWidth - 8)) + 'px'
     menu.style.top = Math.max(7, Math.min(y + 2, innerHeight - menu.offsetHeight - 8)) + 'px'
     menu.focus({ preventScroll: true })

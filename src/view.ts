@@ -1,6 +1,11 @@
-import { lightsPanel } from './sceneDialog.ts'
-import { hideScenery, sceneryIDs, hasSet } from './sceneGraph.ts'
-import { avatarPanel, bgPanel, fxPanel, quickPhoto } from './photoPanels.ts'
+import { lenses } from './photoPresets.ts'
+export { palettes, lenses } from './photoPresets.ts'
+import { vector } from './panels.ts'
+import { find, locked } from './actions.ts'
+import { videoBar } from './videoPanel.ts'
+import { lightSources, lightsPanel } from './lightPanel.ts'
+import { hasSet } from './sceneGraph.ts'
+import { avatarPanel, bgPanel, fxPanel } from './photoPanels.ts'
 import { dressPanel } from './wardrobe.ts'
 import { Matrix4, Vector3 } from 'three'
 import { icon, esc, $, ib, button, range, toggle, segment, title, colorField } from './ui.ts'
@@ -8,7 +13,6 @@ import type { Icon } from './ui.ts'
 import { editingCamera, session as s } from './session.ts'
 import type { Mode, Tool } from './session.ts'
 import type { Part, Project } from './project.ts'
-import { presets, pose, camera } from './project.ts'
 import type { Stage } from './stage.ts'
 
 export const modes: [Mode, string, Icon][] = [
@@ -36,9 +40,15 @@ export function header(p: Project, canUndo: boolean, canRedo: boolean) {
     ib('redo', 'Redo2', '重做  Ctrl+Y', '', canRedo ? '' : 'disabled') +
     '<i class="line"></i>' +
     button('x:hub', '创作', 'WandSparkles', 'hub-toggle4', '创作工具') +
-    ib('help', 'CircleHelp', '操作指南  ?') +
+    ib('help', 'CircleHelp', '快捷键  ?') +
     ib('theme', s.theme === 'day' ? 'Moon' : 'Sun', '切换日夜主题') +
-    button('export', '导出', 'Download', 'primary export')
+    button(
+      'export',
+      s.mode === 'animate' ? '导出视频' : '导出',
+      'Download',
+      'primary export',
+      s.mode === 'animate' ? '导出视频' : '导出图片',
+    )
 }
 function partBadge(n: Part, project: Project) {
   const skin = project.textures.find((t) => t.id === 'skin')
@@ -66,26 +76,78 @@ function partBadge(n: Part, project: Project) {
       return `<span class="bodypart"><b style="width:${w * k}px;height:20px;background-image:var(--skin-image);background-size:${64 * k}px ${skin.h * k}px;background-position:-${x * k}px -${y * k}px"></b></span>`
     }
   }
+  if (n.lamp || n.primitive)
+    return (
+      '<span class="bodypart" style="color:' +
+      esc(n.lamp?.color || n.color) +
+      '">' +
+      icon(n.lamp ? 'Sun' : 'CircleDot', 18) +
+      '</span>'
+    )
   if (n.role === 'player') return `<span class="bodypart player">${icon('Box', 19)}</span>`
   return `<span class="bodypart" style="color:${n.kind === 'cube' && !Object.keys(n.faces).length ? esc(n.color) : 'var(--dim)'}">${icon(n.kind === 'cube' ? 'Cuboid' : 'Folder', 17)}</span>`
 }
 export function left(p: Project) {
   const old = $('tree')?.scrollTop || 0
+  const lighting = (s.mode === 'animate' || s.mode === 'photo') && s.tab === 'light'
+  const byId = new Map(p.parts.map((n) => [n.id, n]))
+  if (!lighting && s.treeFilter === 'glow') s.treeFilter = 'all'
+  const types = {
+    all: '全部',
+    player: '人物',
+    prop: '道具',
+    set: '布景',
+    mesh: '形状',
+    ...(lighting ? { glow: '发光' } : {}),
+  }
+  const categories = new Map<string, string>()
+  const typeOf = (n: Part): string => {
+    const saved = categories.get(n.id)
+    if (saved) return saved
+    const parent = n.parent && byId.get(n.parent)
+    const category =
+      n.figure || n.role === 'player' || n.role === 'guest_player'
+        ? 'player'
+        : n.wear
+          ? 'prop'
+          : n.setPiece || (parent ? typeOf(parent) : 'prop')
+    categories.set(n.id, category)
+    return category
+  }
+  function visibleIDs() {
+    const q = s.treeQuery.toLowerCase().trim(),
+      type = s.treeFilter
+    if (!q && type === 'all') return
+    const ids = new Set<string>()
+    for (const n of p.parts) {
+      if (n.lamp || !n.name.toLowerCase().includes(q)) continue
+      if (
+        type !== 'all' &&
+        !(type === 'mesh' ? n.kind === 'cube' : type === 'glow' ? n.emission : type === typeOf(n))
+      )
+        continue
+      for (let t: Part | undefined = n; t && !ids.has(t.id); t = byId.get(t.parent || '')) ids.add(t.id)
+    }
+    return ids
+  }
+  let matches = visibleIDs()
   const sprite = p.textures.find((t) => t.id === 'skin')
   $('objects').style.setProperty('--skin-image', sprite ? 'url(\"' + sprite.src + '\")' : 'none')
   const byParent = new Map<string | null, Part[]>()
   for (const part of p.parts) {
+    if (part.lamp) continue
     if (!byParent.has(part.parent)) byParent.set(part.parent, [])
     byParent.get(part.parent)!.push(part)
   }
   function tree(parent: string | null, depth = 0): string {
     return (byParent.get(parent) || [])
+      .filter((n) => !matches || matches.has(n.id))
       .map((n) => {
-        const hasChildren = byParent.has(n.id),
-          open = !s.collapsed.has(n.id)
-        return `<div class="node ${s.selected === n.id || s.extra.has(n.id) ? 'on' : ''} ${n.hidden ? 'invisible' : ''}" style="--depth:${depth}" data-node="${esc(n.id)}" draggable="true">
-    ${hasChildren ? ib('collapse:' + n.id, open ? 'ChevronDown' : 'ChevronRight', open ? '收起' : '展开', 'exp') : '<i class="exp"></i>'}
-    <button class="part" data-act="select:${esc(n.id)}" title="${esc(n.name)}">${partBadge(n, p)}<span>${esc(n.name)}</span></button>
+        const hasChildren = byParent.get(n.id)?.some((child) => !matches || matches.has(child.id)),
+          open = matches || !s.collapsed.has(n.id)
+        return `<div class="node ${(!lighting || !s.sceneLight) && (s.selected === n.id || s.extra.has(n.id)) ? 'on' : ''} ${n.hidden ? 'invisible' : ''}" style="--depth:${depth}" data-node="${esc(n.id)}" draggable="${s.mode === 'model'}">
+    ${hasChildren && !matches ? ib('collapse:' + n.id, open ? 'ChevronDown' : 'ChevronRight', open ? '收起' : '展开', 'exp') : '<i class="exp"></i>'}
+    <button class="part" data-act="select:${esc(n.id)}" title="${esc(n.name)}">${partBadge(n, p)}<span>${esc(n.name)}</span></button>${lighting && n.emission ? '<small class="glow5">' + icon('SunDim', 14) + '</small>' : ''}
     ${ib('lock:' + n.id, n.locked ? 'Lock' : 'LockOpen', n.locked ? '解锁' : '锁定', 'lock ' + (n.locked ? 'fixed' : ''))}
     ${ib('eye:' + n.id, n.hidden ? 'EyeOff' : 'Eye', n.hidden ? '显示' : '隐藏', 'eye')}
    </div>${hasChildren && open ? tree(n.id, depth + 1) : ''}`
@@ -98,19 +160,58 @@ export function left(p: Project) {
         `<button class="tex ${s.texture === t.id ? 'on' : ''}" data-act="texture:${esc(t.id)}" title="${esc(t.name)}"><i class="checker"><img alt="" src="${esc(t.src)}"></i><span>${esc(t.name)}<small>${t.w} × ${t.h}</small></span>${s.texture === t.id ? icon('CircleCheck', 16) : ''}</button>`,
     )
     .join('')
-  const edit = s.mode === 'model' || s.mode === 'animate'
-  $('objects').innerHTML = `<section class="models">
-  ${title('场景', ib('add', 'Plus', '添加到场景', 'pale'), 'Layers')}
-  <div id="tree">${tree(null) || '<p class="dim">导入模型或添加第一个方块</p>'}</div>
+  const edit = s.mode === 'model'
+  const treeBody = () =>
+    tree(null) || (matches ? '<p class="dim">没有匹配的模型</p>' : '<p class="dim">暂无模型</p>')
+  const treeHead = `<div class="treeFind5"><input id="treeSearch5" type="search" class="text-field" aria-label="搜索模型" placeholder="搜索模型" value="${esc(s.treeQuery)}" maxlength="80">
+    <select id="treeType5" aria-label="按类型筛选">${Object.entries(types)
+      .map(
+        ([key, name]) =>
+          '<option value="' +
+          key +
+          '" ' +
+          (s.treeFilter === key ? 'selected' : '') +
+          '>' +
+          name +
+          '</option>',
+      )
+      .join('')}</select></div>`
+  const heading = lighting
+    ? title('模型', '<small>选择对象调自发光</small>', 'Box')
+    : title('场景', button('add', '添加模型', 'Plus', 'pale small'), 'Layers')
+  $('objects').innerHTML = `${lighting ? lightSources(p) : ''}<section class="models">
+  ${heading}${treeHead}
+  <div id="tree">${treeBody()}</div>
+  ${
+    lighting
+      ? ''
+      : `
   ${edit ? '<div class="row tree-actions">' + ib('newCube', 'Box', '添加方块  N') + (s.extra.size ? ib('group', 'FolderPlus', '组合选中部件  Ctrl+G', 'on') : ib('newGroup', 'FolderPlus', '添加分组')) + ib('duplicate', 'Copy', '复制  Ctrl+D') + ib('mirror', 'FlipHorizontal2', '镜像复制') + ib('remove', 'Trash2', '删除  Del') + '</div>' : ''}
   <div class="import-actions new-scene4">${button('x:scenes', '场景库', 'Layers', 'secondary')}${button('import', '导入模型', 'FileBox', 'secondary')}</div>
  </section>
  <section class="textures">
-  ${title('纹理', ib('addTexture', 'Plus', '添加纹理'), 'Image')}
-  <div class="tex-scroll">${items || '<p class="dim">还没有纹理</p>'}</div>
+  ${title('贴图', ib('addTexture', 'Plus', '添加贴图'), 'Image')}
+  <div class="tex-scroll">${items || '<p class="dim">还没有贴图</p>'}</div>
   <div class="import-actions">${button('skin', '导入皮肤', 'Upload', 'primary full')}</div>
+ `
+  }
  </section>`
+  const redraw = () => {
+    matches = visibleIDs()
+    $('tree').innerHTML = treeBody()
+  }
+  const search = $<HTMLInputElement>('treeSearch5'),
+    filter = $<HTMLSelectElement>('treeType5')
+  search.oninput = () => {
+    s.treeQuery = search.value
+    redraw()
+  }
+  filter.onchange = () => {
+    s.treeFilter = filter.value
+    redraw()
+  }
   $('tree').scrollTop = old
+  if (lighting) $('objects').querySelector('.chosen5')?.scrollIntoView({ block: 'nearest' })
 }
 const moveTools: [Tool, Icon, string][] = [
   ['select', 'MousePointer2', '选择  V'],
@@ -120,13 +221,14 @@ const moveTools: [Tool, Icon, string][] = [
   ['pivot', 'Crosshair', '轴心  P'],
 ]
 const paintTools: [Tool, Icon, string][] = [
+  ['select', 'MousePointer2', '选择  V'],
   ['pen', 'Pencil', '画笔  B'],
   ['rubber', 'Eraser', '橡皮擦  E'],
   ['fill', 'PaintBucket', '填充  G'],
   ['pick', 'Pipette', '取色  I'],
 ]
 const photoTools: [Tool, Icon, string][] = [
-  ['orbit', 'Rotate3D', '环绕镜头'],
+  ['select', 'MousePointer2', '选择  V'],
   ['pan', 'Hand', '平移画面'],
   ['zoom', 'Search', '拖动缩放'],
 ]
@@ -140,13 +242,25 @@ export function tools(p: Project, viewCamera = p.camera, free = false) {
       ? paintTools
       : moveTools.slice(0, s.mode === 'model' ? 5 : 4)
   $('tools').innerHTML =
-    items.map(([t, i, title]) => ib('tool:' + t, i, title, s.tool === t ? 'on' : '')).join('') +
+    items
+      .map(([t, i, title]) =>
+        painting
+          ? button(
+              'tool:' + t,
+              title.split(' ')[0],
+              i,
+              'paintTool5 ' + (s.tool === t ? 'on' : ''),
+              title,
+            )
+          : ib('tool:' + t, i, title, s.tool === t ? 'on' : ''),
+      )
+      .join('') +
     (!painting && !editingCamera() && p.parts.some((n) => n.role === 'ra')
       ? ib('x:grab', 'PersonStanding', '拖动手脚摆姿势', s.tool === 'grab' ? 'on' : '')
       : '') +
     (photo ? ib('x:region', 'Focus', '拖框取景', s.tool === 'region' ? 'on' : '') : '') +
     '<i class="line"></i>' +
-    ib('fit', 'Scan', '居中适配  F') +
+    ib('fit', 'Scan', '查看全景  F') +
     ib('grid', 'Grid3X3', '地面网格', p.world.grid ? 'checked' : '') +
     ib('focus', 'Maximize', '专注模式  Tab', document.body.classList.contains('focus') ? 'on' : '')
   $('corner').innerHTML = button(
@@ -164,6 +278,18 @@ export function tools(p: Project, viewCamera = p.camera, free = false) {
       'glass',
       '退出部件编辑的临时视角',
     )
+  const inspecting = s.mode === 'model' || s.mode === 'paint'
+  const lit = p.world.lighting !== false
+  $('previewOptions5').innerHTML = inspecting
+    ? ib('useView5', 'Camera', '用此视角拍摄', 'glass')
+    : button(
+        'lighting5',
+        '灯光 ' + (lit ? '开' : '关'),
+        lit ? 'Sun' : 'SunDim',
+        'glass ' + (lit ? 'enabled5' : ''),
+        '场景灯光 · 动画与摄影共用',
+        'aria-pressed="' + lit + '"',
+      )
   const gesture =
     s.tool === 'arrange'
       ? '拖动摆放 · Esc 结束'
@@ -182,13 +308,18 @@ export function tools(p: Project, viewCamera = p.camera, free = false) {
               : '点击选择'
   $('hints').innerHTML =
     `<span>${icon('Mouse', 14)}${gesture}</span>${painting ? '<span>中键旋转</span>' : ''}<span>右键平移</span><span>滚轮缩放</span>`
+  if (s.tool === 'select')
+    $('hints').innerHTML = '<span>单击选择</span><span>左键 / 中键旋转</span><span>右键平移</span>'
+  else if (painting)
+    $('hints').innerHTML = '<span>Alt 取色</span><span>中键旋转</span><span>右键平移</span>'
+  if (s.mode === 'animate') $('hints').innerHTML = videoBar(p.clips[s.activeClip])
   if (photo && p.still)
     $('corner').innerHTML += button(
       'unfreeze',
       p.still.time.toFixed(2) + 's 定格',
       'X',
       'glass',
-      '回到基础姿势',
+      p.still.returnTo ? '恢复摄影机位与姿势' : '回到基础姿势',
     )
   $('guides').hidden = !s.guides || !lensMode
 }
@@ -209,20 +340,6 @@ export function axis(stage: Stage) {
   }
   $('cube').innerHTML = `<svg viewBox="0 0 70 70" width="70" height="70">${lines}${nodes}</svg>`
 }
-export const lenses = [
-  { name: '标准', fov: 33, lens: 0, kind: 'perspective', symbol: 'Aperture' },
-  { name: '广角', fov: 72, lens: 12, kind: 'perspective', symbol: 'Expand' },
-  { name: '鱼眼', fov: 85, lens: 83, kind: 'perspective', symbol: 'CircleDot' },
-  { name: '正交', fov: 33, lens: 0, kind: 'ortho', symbol: 'Box' },
-] as const
-export const palettes = [
-  ['晴空', '#a3cfff', '#f6faff'],
-  ['樱花', '#ffc8d9', '#fff5ea'],
-  ['薄荷', '#99e2d8', '#eff8d8'],
-  ['黄昏', '#8a87e6', '#ffc196'],
-  ['星夜', '#151a44', '#677bca'],
-  ['素白', '#e1e7f2', '#ffffff'],
-]
 export function photoPanel(p: Project) {
   const c = p.camera,
     w = p.world
@@ -230,7 +347,7 @@ export function photoPanel(p: Project) {
     ['camera', '镜头', 'Camera'],
     ['avatar', '头像', 'UserRound'],
     ['dress', '装扮', 'Crown'],
-    ['light', '灯光', 'Sun'],
+    ['light', '打光', 'Sun'],
     ['bg', '背景', 'Image'],
     ['fx', '特效', 'WandSparkles'],
   ]
@@ -242,14 +359,7 @@ export function photoPanel(p: Project) {
   if (s.tab === 'avatar') return nav + avatarPanel(p)
   if (s.tab === 'fx') return nav + fxPanel(p)
   if (s.tab === 'dress') return nav + dressPanel(p)
-  if (s.tab === 'light')
-    return (
-      nav +
-      `<div class="propScroll">
- <section>${title('布光', reset)}<div class="opt-grid">${['柔和日光', '金色傍晚', '月光', '平光'].map((v, i) => button('light:' + i, v, ['Sun', 'SunDim', 'Moon', 'Contrast'][i] as Icon, 'outline')).join('')}</div></section>
- <section>${title('主光源')}${colorField('w.lightColor', '灯光颜色', w.lightColor)}${range('w.intensity', '光源强度', w.intensity, 0, 250, '%')}${range('w.azimuth', '方向', w.azimuth, -180, 180, '°')}${range('w.altitude', '高度', w.altitude, 0, 90, '°')}</section>
- <section>${title('环境')}${range('w.ambient', '环境亮度', w.ambient, 0, 200, '%')}${colorField('w.ambientColor', '环境光', w.ambientColor ?? '#fffaff')}${colorField('w.groundColor', '地面反光', w.groundColor ?? '#d7e4ff')}${toggle('w.shadow', '投射阴影', w.shadow)}${toggle('w.ground', '地面投影', w.ground !== false)}</section>${lightsPanel(p)}</div>`
-    )
+  if (s.tab === 'light') return nav + lightsPanel(p)
   if (s.tab === 'bg')
     return (
       nav +
@@ -260,7 +370,7 @@ export function photoPanel(p: Project) {
    ['solid', '纯色'],
    ['clear', '透明'],
  ])}
- <div class="color-options">${palettes.map(([name, a, b], i) => `<button data-act="palette:${i}" title="${name}" class="${a === w.top && b === w.bottom && w.sky !== 'image' && w.sky !== 'clear' ? 'on' : ''}"><i style="background:linear-gradient(${a},${b})"></i>${name}</button>`).join('')}</div>
+
  ${colorField('w.top', w.sky === 'solid' ? '背景色' : '顶部颜色', w.top)}${w.sky === 'solid' ? '' : colorField('w.bottom', '底部颜色', w.bottom)}
  ${w.sky === 'sky' ? toggle('w.clouds', '像素云朵', w.clouds) : ''}</section>
  ${bgPanel(p)}
@@ -268,7 +378,13 @@ export function photoPanel(p: Project) {
  <section>${title('编辑辅助')}${toggle('w.grid', '地面网格', w.grid)}${toggle('guides', '三分线', s.guides)}<p class="dim">网格和辅助线不会出现在导出图片里。</p></section>
  </div>`
     )
-  return nav + '<div class="propScroll">' + quickPhoto(p) + cameraControls(p, c) + '</div>'
+  const n = find(p, s.selected)
+  const selected =
+    n && !n.lamp
+      ? `<section>${title(n.name, button('x:pieceEdit:' + n.id, '编辑模型', 'Box', 'small'))}
+    <fieldset ${locked(p, n) ? 'disabled' : ''}>${vector('pos', '位置', n.pos)}${vector('rot', '旋转', n.rot, -3600, 3600, 1)}</fieldset></section>`
+      : ''
+  return nav + '<div class="propScroll">' + cameraControls(p, c) + selected + '</div>'
 }
 function panControl(key: 'x' | 'y', value: number) {
   const limit = Math.max(100, Math.ceil(Math.abs(value) / 100) * 100)
@@ -280,27 +396,31 @@ export function cameraControls(p: Project, c: Project['camera'], animated = fals
   const lensChoice = lenses.findIndex(
     (v) => v.kind === c.kind && (ortho || (v.fov === c.fov && v.lens === c.lens)),
   )
-  return `<section>${title('镜头预设', animated ? reset : '<div class="inline">' + ib('shotDialog', 'Bookmark', '记住当前机位') + reset + '</div>')}
+  return `<section>${title(animated ? '镜头预设' : '机位', animated ? reset : '<div class="inline">' + button('x:burst', '挑角度', 'Camera', 'small') + ib('shotDialog', 'Bookmark', '保存机位') + reset + '</div>')}
  ${p.shots?.length ? `<div class="shots">${p.shots.map((shot, i) => '<div>' + button('shot:' + i, shot.name, 'Camera', 'small', shot.name + ' · ' + shot.camera.fov + '°') + (animated ? '' : ib('removeShot:' + i, 'X', '删除机位', 'tiny')) + '</div>').join('')}</div>` : ''}
- <div class="opt-grid lens-options">${lenses.map((item, i) => button('lens:' + i, item.name, item.symbol, i === lensChoice ? 'on' : '')).join('')}</div>
+ ${animated ? '<div class="opt-grid lens-options">' + lenses.map((item, i) => button('lens:' + i, item.name, item.symbol, i === lensChoice ? 'on' : '')).join('') + '</div>' : button('dock:angle', '镜头 · ' + (lenses[lensChoice]?.name || '自定义'), 'Aperture', 'outline full small')}
  ${range('c.fov', '视野角度', c.fov, 10, 115, '°', 1, ortho)}
  ${range('c.lens', '镜头畸变', c.lens, -100, 100, '%')}
- </section><section>${title('构图', ib('fit', 'Scan', '适应画面'))}
- ${segment(
-   'frame',
-   c.frame,
-   [
-     ['自由', '自由'],
-     ['1:1', '1:1'],
-     ['3:4', '3:4'],
-     ['16:9', '16:9'],
-     ['9:16', '9:16'],
-   ],
-   'ratios',
- )}
- ${!['自由', '1:1', '16:9', '3:4', '9:16'].includes(c.frame) ? '<div class="note4">自定义画幅 ' + esc(c.frame) + '</div>' : ''}
+ </section><section>${title('构图', button('fit', '查看全景', 'Scan', 'small'))}
+ ${
+   animated
+     ? ''
+     : segment(
+         'frame',
+         c.frame,
+         [
+           ['自由', '自由'],
+           ['1:1', '1:1'],
+           ['3:4', '3:4'],
+           ['16:9', '16:9'],
+           ['9:16', '9:16'],
+         ],
+         'ratios',
+       )
+ }
+ ${!animated && !['自由', '1:1', '16:9', '3:4', '9:16'].includes(c.frame) ? '<div class="note4">自定义画幅 ' + esc(c.frame) + '</div>' : ''}
  ${p.parts.some((n) => n.role === 'head') ? '<div class="compose">' + button('compose:full', '全身', 'PersonStanding') + button('compose:half', '半身', 'UserRound') + button('compose:face', '特写', 'Focus') + '</div>' : ''}
- ${!animated && hasSet(p) ? '<div class="opt-grid space-top">' + button('fit', '场景全景', 'Scan') + button('x:arrange', '摆放物体', 'Move') + '</div>' : ''}
+ ${!animated && hasSet(p) ? button('x:arrange', '摆放物体', 'Move', 'outline full space-top') : ''}
  ${range('c.zoom', '画面缩放', c.zoom, 20, 300, '%')}
  ${range('c.roll', '画面倾斜', c.roll, -180, 180, '°')}
  ${toggle('guides', '三分线', s.guides)}
@@ -308,72 +428,4 @@ export function cameraControls(p: Project, c: Project['camera'], animated = fals
  ${range('c.yaw', '水平旋转', c.yaw, -180, 180, '°')}${range('c.pitch', '俯仰角', c.pitch, -89, 89, '°')}
  ${animated ? panControl('x', c.x) + panControl('y', c.y) : ''}
  </section>`
-}
-const thumbs: string[] = []
-let cache = ''
-let materials: string[] = []
-export function thumbnails(p: Project, stage: Stage) {
-  const tex = p.textures.find((t) => t.id === 'skin')
-  if (!tex) {
-    cache = ''
-    materials = []
-    thumbs.length = 0
-    return
-  }
-  const skip = sceneryIDs(p)
-  const key =
-    JSON.stringify(
-      p.parts
-        .filter((n) => !skip.has(n.id) && !n.role?.startsWith('guest_'))
-        .map((n) => (n.role ? [n.role, n.hidden, n.color] : [n.id, n.hidden, n.color, n.size, n.pos])),
-    ) +
-    String(p.slim) +
-    String(p.relief) +
-    JSON.stringify(p.face)
-  if (
-    cache === key &&
-    materials.length === p.textures.length &&
-    p.textures.every((t, i) => t.src === materials[i])
-  )
-    return
-  materials = p.textures.map((t) => t.src)
-  cache = key
-  const sample = structuredClone(p),
-    temp = document.createElement('canvas')
-  sample.photo = undefined
-  hideScenery(sample)
-  for (const n of sample.parts) if (n.role === 'guest_player') n.hidden = true
-  sample.camera = camera()
-  sample.camera.zoom = 105
-  sample.world.sky = 'clear'
-  sample.world.shadow = false
-  const saved = stage.center.clone(),
-    span = stage.span,
-    y = stage.baseY
-  for (let i = 0; i < presets.length; i++) {
-    pose(sample, i)
-    stage.model.refresh(sample.parts)
-    stage.fit()
-    stage.draw(sample, 132, 132, false, temp)
-    thumbs[i] = temp.toDataURL()
-  }
-  stage.model.refresh(p.parts)
-  stage.center.copy(saved)
-  stage.span = span
-  stage.baseY = y
-}
-export function film(p: Project) {
-  if (!p.parts.some((n) => n.role === 'head') || !thumbs.length) return ''
-  const cards = presets
-    .map(
-      ({ name }, i) =>
-        `<button data-act="pose:${i}" class="pose ${p.pose === name ? 'on' : ''}" title="套用${name}姿势"><i><img draggable="false" src="${thumbs[i]}" alt="">${p.pose === name ? '<b>' + icon('Check', 12) + '</b>' : ''}</i><span>${name}</span></button>`,
-    )
-    .join('')
-  return (
-    title('姿势预设', button('pose:1', '恢复站姿', 'RotateCcw', 'small'), 'PersonStanding') +
-    '<div class="filmstrip">' +
-    cards +
-    '</div>'
-  )
 }

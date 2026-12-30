@@ -49,7 +49,7 @@ export function fromBedrock(
   const spec = object(model.description)
   const width = num(spec.texture_width, num(model.texturewidth, 64)),
     height = num(spec.texture_height, num(model.textureheight, 64))
-  if (width <= 0 || height <= 0 || width > 4096 || height > 4096) throw Error('基岩版模型的纹理尺寸有误')
+  if (width <= 0 || height <= 0 || width > 4096 || height > 4096) throw Error('基岩版模型的贴图尺寸有误')
   const bones = list(model.bones).map(object)
   if (!bones.length || bones.length > 1024) throw Error('未找到有效的基岩版骨骼')
   const groups: Data[] = [],
@@ -137,14 +137,14 @@ export function fromBedrock(
       groups,
       outliner: roots,
       elements,
-      textures: src ? [{ name: entry?.[0] || '待替换纹理.png', source: src }] : [],
+      textures: src ? [{ name: entry?.[0] || '待替换贴图.png', source: src }] : [],
     },
     name,
   )
   const root = node(loaded.project.name, null, { rot: [0, 180, 0] })
   for (const n of loaded.project.parts) if (!n.parent) n.parent = root.id
   loaded.project.parts.unshift(root)
-  if (!entry) warnings.push('未提供 PNG，可在绘制面板替换纹理')
+  if (!entry) warnings.push('未提供 PNG，可在绘制面板替换贴图')
   if (models.length > 1) warnings.push('含多个模型，已读取首个可用模型')
   if (images.size > 1) warnings.push('已使用第一张 PNG')
   return { project: loaded.project, warnings: Array.from(new Set([...warnings, ...loaded.warnings])) }

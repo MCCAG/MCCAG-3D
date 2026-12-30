@@ -74,7 +74,7 @@ test('保存全部场景数据，并恢复动画时间和选择，过滤临时�
     extra: ['n/a'],
     ink: '<script>',
   })
-  assert.equal(s.tool, 'rotate')
+  assert.equal(s.tool, 'select')
   assert.equal(s.time, 0)
   assert.equal(s.ink, '#00ddcc')
   assert.equal(s.extra.size, 0)

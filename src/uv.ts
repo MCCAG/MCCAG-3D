@@ -24,11 +24,16 @@ export function mirrorUV(p: Project, id: string, side: Side, x: number, y: numbe
   const n = find(p, id),
     f = n?.faces[side]
   if (!n || !f) return
+  const target = mirrorTarget(p, n, side)
+  if (target) return mirrored(f, target.part.faces[target.side]!, x, y)
+}
+export function mirrorTarget(p: Project, n: Part, side: Side) {
   const match = /^(la|ra|ll|rl)(-.+)$/.exec(n.role || '')
   const other = match ? find(p, (match[1][0] === 'l' ? 'r' : 'l') + match[1][1] + match[2]) : n
-  const target = other?.faces[side === 'west' ? 'east' : side === 'east' ? 'west' : side]
-  if (!other || locked(p, other) || !target || target.texture !== f.texture) return
-  return mirrored(f, target, x, y)
+  const to: Side = side === 'west' ? 'east' : side === 'east' ? 'west' : side
+  const f = other?.faces[to]
+  if (!other || locked(p, other) || !f || f.off || f.texture !== n.faces[side]?.texture) return
+  return { part: other, side: to }
 }
 export function mirrorBrush(
   p: Project,

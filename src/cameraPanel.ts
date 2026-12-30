@@ -1,3 +1,4 @@
+import { lightsPanel } from './lightPanel.ts'
 import type { Project, CameraView } from './project.ts'
 import { session as s, editingCamera } from './session.ts'
 import { findCameraKey } from './cameraMotion.ts'
@@ -6,12 +7,15 @@ import { clipControls, modelPanel } from './panels.ts'
 import { cameraControls } from './view.ts'
 
 export function animationPanel(p: Project, view: CameraView) {
-  const camera = editingCamera()
+  const camera = editingCamera(),
+    light = s.tab === 'light'
   const nav =
     '<div class="tabs">' +
-    button('track:parts', '部件动画', 'Boxes', camera ? '' : 'on') +
-    button('track:camera', '镜头动画', 'Camera', camera ? 'on' : '') +
+    button('track:parts', '部件', 'Boxes', camera || light ? '' : 'on') +
+    button('track:camera', '镜头', 'Camera', camera && !light ? 'on' : '') +
+    button('tab:light', '打光', 'Sun', light ? 'on' : '') +
     '</div>'
+  if (light) return nav + lightsPanel(p)
   if (!camera) return nav + modelPanel(p)
   const track = p.clips[s.activeClip].camera!
   const current = findCameraKey(track, s.time)

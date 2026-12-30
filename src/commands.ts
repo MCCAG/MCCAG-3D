@@ -1,3 +1,13 @@
+import { savedFrame } from './renderData.ts'
+import { draftAction } from './draftDialog.ts'
+import { applyLight } from './photoPresets.ts'
+import { selectDock, setPhotoTab } from './dock.ts'
+import { videoDialog, downloadVideo } from './videoPanel.ts'
+import { renderDialog } from './renderDialog.ts'
+import { shapeNames } from './project.ts'
+import { addShape, addMannequin, mannequins } from './shapes.ts'
+import { shapeMenu } from './shapeMenu.ts'
+import { adjustTimeline } from './timeline.ts'
 import { autoFrame } from './avatar.ts'
 import { hasSet } from './sceneGraph.ts'
 import { extra } from './extra.ts'
@@ -10,12 +20,12 @@ import type { Mode, Tool } from './session.ts'
 import { $, button, showDialog } from './ui.ts'
 import { camera, world, emptyClip, pose, round } from './project.ts'
 import type { Side, World, Key, CameraState } from './project.ts'
-import { makePart, duplicate, removeNode, find, locked, waveClip, keyTimes } from './actions.ts'
+import { makePart, duplicate, removeNode, find, locked, waveClip } from './actions.ts'
 import { Studio, defaultSkin } from './studio.ts'
 import { lenses, palettes, tools } from './view.ts'
 import { resetVector, axes } from './fields.ts'
 import { applySkin, analyzeSkin, blankTexture } from './images.ts'
-import { addMenu, filesMenu, help, rename, viewAngles, viewMenu } from './dialogs.ts'
+import { filesMenu, help, rename, viewAngles, viewMenu } from './dialogs.ts'
 import {
   crownSample,
   addTextureDialog,
@@ -29,12 +39,6 @@ import { cancelOutput, download, exportDialog, saveProject, saveTexture } from '
 import { unwrap } from './paint.ts'
 import { inputAuthor, modelDialog, saveModel } from './nativeDialogs.ts'
 
-const lights = [
-  [108, 100, -37, 50, '#fff6ea'],
-  [155, 68, 52, 22, '#ffbe82'],
-  [123, 49, -65, 36, '#a4c9ff'],
-  [0, 152, 0, 60, '#ffffff'],
-] as const
 function focus(a: Studio, c: CameraState, part = false) {
   const obj = part ? a.stage.model.nodes.get(s.selected) : undefined
   if (obj) {
@@ -78,14 +82,7 @@ function compose(a: Studio, c: CameraState, type: string) {
 }
 function mode(mode: Mode) {
   s.mode = mode
-  s.tool =
-    mode === 'photo' || editingCamera()
-      ? 'orbit'
-      : mode === 'paint'
-        ? 'pen'
-        : mode === 'animate'
-          ? 'rotate'
-          : 'select'
+  s.tool = 'select'
   s.tab = 'camera'
 }
 export async function command(a: Studio, key: string, anchor?: HTMLElement) {
@@ -105,6 +102,7 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
   if (
     ![
       'download',
+      'videoGo',
       'export',
       'save',
       'saveBB',
@@ -135,8 +133,10 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
     case 'help':
       help()
       return
+    case 'drafts':
+      return draftAction(a, argv)
     case 'files':
-      filesMenu()
+      filesMenu(!!find(p, 'player'))
       return
     case 'rename':
       rename(a)
@@ -193,8 +193,16 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
     case 'saveTexture':
       await saveTexture(a)
       return
-    case 'export':
+    case 'videoGo':
+      await downloadVideo(a)
+      return
+    case 'moreFormat':
       exportDialog(a)
+      return
+    case 'export':
+    case 'video':
+      if (s.mode === 'animate') videoDialog(a)
+      else renderDialog(a)
       return
     case 'download':
       await download(a)
@@ -224,16 +232,51 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
         s.time = 0
       })
       return
-    case 'freeze':
+    case 'freezeOptions':
+      showDialog(
+        '定格到摄影',
+        `<div class="freeze5">${button('freeze', '按此帧拍摄', 'Camera', 'primary full')}<p>带入当前镜头和动作，退出定格时恢复摄影机位。</p>${button('poseOnly', '只取姿势', 'PersonStanding', 'outline full')}<p>保留摄影里的机位和画幅。</p></div>`,
+      )
+      return
+    case 'poseOnly':
+    case 'freeze': {
       if (s.mode !== 'animate') return
-      p.still = { id: a.clip.id, time: s.time }
-      a.freeView = undefined
-      mode('photo')
+      const view = structuredClone(a.outputView())
+      const prior = p.still?.returnTo ?? { camera: { ...p.camera }, framing: a.stage.framing() }
+      await a.commit(() => {
+        const next = action === 'freeze' ? view : prior
+        p.still = { id: a.clip.id, time: s.time, ...(action === 'freeze' ? { returnTo: prior } : {}) }
+        p.camera = next.camera
+        a.stage.useFraming(next.framing)
+        a.freeView = undefined
+        mode('photo')
+      })
+      return
+    }
+    case 'dock':
+      selectDock(v)
+      a.layout()
       a.persist()
-      break
+      return
+    case 'scrollPresets':
+      $('presetList5').scrollBy({ left: i * $('presetList5').clientWidth * 0.8, behavior: 'smooth' })
+      return
+    case 'ambient':
+      s.sceneLight = true
+      a.layout()
+      a.persist()
+      return
     case 'tab':
-      s.tab = v
-      a.props()
+      if (v === 'light' && s.mode !== 'animate' && s.mode !== 'photo') return
+      if (v === 'light') {
+        if (s.tab !== 'light') s.sceneLight = !a.current?.lamp
+        if (s.mode === 'animate') s.track = 'parts'
+        s.tool = 'select'
+      }
+      if (s.mode === 'photo') setPhotoTab(v)
+      else s.tab = v
+      a.layout()
+      a.persist()
       return
     case 'tool':
       s.tool = v as Tool
@@ -251,9 +294,31 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
       await a.commit(() => a.changeCamera((c) => focus(a, c, action === 'isolate')))
       return
     case 'unfreeze':
-      delete p.still
-      a.persist()
-      break
+      await a.commit(() => {
+        if (p.still?.returnTo) {
+          p.camera = p.still.returnTo.camera
+          a.stage.useFraming(p.still.returnTo.framing)
+        }
+        delete p.still
+      })
+      return
+    case 'useView5': {
+      if (s.mode !== 'model' && s.mode !== 'paint') return
+      const view = structuredClone(a.viewport)
+      view.camera.zoom = Math.max(20, Math.round(view.camera.zoom * (s.mode === 'paint' ? 0.94 : 0.87)))
+      await a.commit(() => {
+        p.camera = view.camera
+        a.stage.useFraming(view.framing)
+        mode('photo')
+      })
+      return
+    }
+    case 'lighting5':
+      if (s.mode === 'photo' || s.mode === 'animate')
+        await a.commit(() => {
+          p.world.lighting = p.world.lighting === false
+        })
+      return
     case 'grid':
       await a.commit(() => (w.grid = !w.grid))
       return
@@ -292,13 +357,19 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
       await a.commit(() => {
         a.stage.remember(p)
         const shots = (p.shots ??= [])
-        shots.push({ name, camera: { ...p.camera }, framing: structuredClone(p.framing!) })
+        const view = structuredClone(a.outputView())
+        view.camera.frame = savedFrame(
+          view.camera.frame,
+          $('frame').clientWidth,
+          $('frame').clientHeight,
+        )
+        shots.push({ name, ...view })
       })
       return
     }
     case 'shotDialog': {
       showDialog(
-        '记住当前机位',
+        '保存机位',
         '<p class="dim">保存镜头、画幅和取景位置。切换皮肤或姿势后，可以一键回到这个角度。</p><form id="shotForm"><input class="text-field" id="shotName" aria-label="机位名称" maxlength="24" value="机位 ' +
           ((p.shots?.length || 0) + 1) +
           '">' +
@@ -317,6 +388,20 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
           a.stage.useFraming(shot.framing)
         }),
       )
+      return
+    }
+    case 'updateShot': {
+      const shot = p.shots?.[i]
+      if (!shot) return
+      await a.commit(() => {
+        const view = structuredClone(a.outputView())
+        view.camera.frame = savedFrame(
+          view.camera.frame,
+          $('frame').clientWidth,
+          $('frame').clientHeight,
+        )
+        Object.assign(shot, view)
+      })
       return
     }
     case 'removeShot':
@@ -338,7 +423,7 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
     case 'resetTab':
       await a.commit(() => {
         const defaults = world()
-        if (s.tab === 'camera' || editingCamera()) {
+        if (s.tab === 'camera' || (editingCamera() && s.tab !== 'light')) {
           a.changeCamera((c) => {
             Object.assign(c, camera())
             a.stage.fit()
@@ -385,24 +470,69 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
       })
       return
     case 'light':
+      if (s.mode !== 'photo' && s.mode !== 'animate') return
       await a.commit(() => {
-        const [intensity, ambient, azimuth, altitude, lightColor] = lights[i]
-        Object.assign(w, { intensity, ambient, azimuth, altitude, lightColor })
+        if (s.tab === 'light') s.sceneLight = true
+        applyLight(w, i)
       })
       return
     case 'pose':
-      delete p.still
       await a.commit(() => {
+        delete p.still
         if (p.parts.some((n) => n.role && n.kind === 'group' && locked(p, n)))
           throw Error('请先解锁玩家部件')
+        const only = p.photo?.onlyHead,
+          actor = find(p, 'player'),
+          yaw = actor?.rot[1]
         pose(p, i)
-        a.syncModel()
-        if (!hasSet(p)) a.stage.fit()
+        if (actor && yaw !== undefined) actor.rot[1] = yaw
+        if (p.photo && only) p.photo.onlyHead = true
       })
       return
     case 'add':
-      addMenu(anchor || $('objects'))
+      shapeMenu(v === 'root' ? undefined : a.current, !!find(p, 'player'))
       return
+    case 'shape':
+    case 'human': {
+      const isHuman = action === 'human',
+        empty = !p.parts.length
+      const attach = $<HTMLSelectElement>('parent5')?.value === 'selected' ? s.selected : ''
+      await a.commit(
+        () => {
+          let id: string
+          if (isHuman && Object.hasOwn(mannequins, v)) id = addMannequin(p, v as keyof typeof mannequins)
+          else if (v === 'cube') id = makePart(p, attach)
+          else if (Object.hasOwn(shapeNames, v)) id = addShape(p, v as keyof typeof shapeNames, attach)
+          else throw Error('请选择一种形状')
+          const added = find(p, id)!
+          if (!attach && !isHuman && !empty) {
+            const roots = p.parts.filter(
+              (n) => !n.parent && n.id !== id && !n.lamp && n.setPiece !== 'set',
+            )
+            let x = 0
+            while (
+              roots.some(
+                (n) =>
+                  Math.abs(n.pos[0] - x) < (n.kind === 'group' ? 9 : n.size[0] / 2) + added.size[0] / 2,
+              )
+            )
+              x = x > 0 ? -x : -x + 8
+            added.pos[0] = x
+          }
+          s.selected = id
+          s.extra.clear()
+          s.treeQuery = ''
+          s.treeFilter = 'all'
+          for (let n = find(p, added.parent); n; n = find(p, n.parent)) s.collapsed.delete(n.id)
+          mode('model')
+          s.tool = 'move'
+        },
+        empty ? 'fit' : 'load',
+      )
+      if (!attach) a.fitEditor()
+      $('tree').querySelector('.node.on')?.scrollIntoView({ block: 'nearest' })
+      return
+    }
     case 'collapse':
       if (s.collapsed.has(v)) s.collapsed.delete(v)
       else s.collapsed.add(v)
@@ -494,7 +624,7 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
       return
     case 'blankTexture': {
       const size = Number($<HTMLSelectElement>('textureSize').value)
-      const t = blankTexture('纹理 ' + (p.textures.length + 1) + '.png', size, size)
+      const t = blankTexture('贴图 ' + (p.textures.length + 1) + '.png', size, size)
       modal.close()
       await a.commit(() => {
         p.textures.push(t)
@@ -509,7 +639,10 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
         const part = a.editable
         if (action === 'unwrap' || !part.faces[s.face]?.texture) unwrap(p, part)
         else s.texture = part.faces[s.face]!.texture!
-        if (action === 'paintFace') mode('paint')
+        if (action === 'paintFace') {
+          mode('paint')
+          s.tool = 'pen'
+        }
       }, 'load')
       return
     }
@@ -524,9 +657,13 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
       }, 'build')
       a.props(true)
       return
+    case 'scope':
+      if (v === 'face' || v === 'part' || v === 'all') s.paintScope = v
+      a.persist()
+      break
     case 'ink':
       s.ink = v
-      if (s.tool === 'pick' || s.tool === 'rubber') s.tool = 'pen'
+      if (s.tool === 'pick' || s.tool === 'rubber' || s.tool === 'select') s.tool = 'pen'
       break
     case 'uvGrid':
       s.uvGrid = !s.uvGrid
@@ -566,15 +703,26 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
       })
       return
     }
+    case 'foldTrack':
+    case 'zoomTrack':
+    case 'soloTrack':
+      if (s.mode === 'animate') adjustTimeline(p, action, v)
+      return
+    case 'row':
+      if (s.mode === 'animate') a.jump(s.time, 'parts', v)
+      return
+    case 'partTime':
     case 'cameraTime':
     case 'time': {
       const track = action === 'cameraTime' ? 'camera' : 'parts'
-      a.jump(i, track)
+      a.jump(i, track, anchor?.closest<HTMLElement>('[data-owner]')?.dataset.owner)
       return
     }
     case 'prevKey':
     case 'nextKey': {
-      const times = editingCamera() ? a.cameraTrack.keys.map((k) => k.time) : keyTimes(a.clip)
+      const times = editingCamera()
+        ? a.cameraTrack.keys.map((k) => k.time)
+        : (a.clip.tracks[s.selected]?.map((k) => k.time) ?? [])
       const t =
         action === 'prevKey'
           ? (times.reverse().find((t) => t < s.time - 0.0005) ?? 0)
@@ -615,7 +763,7 @@ export async function command(a: Studio, key: string, anchor?: HTMLElement) {
           if (wave) {
             s.selected = p.parts.find((n) => n.role === 'ra')!.id
             s.track = 'parts'
-            s.tool = 'rotate'
+            s.tool = 'select'
           }
         }
         a.freeView = undefined

@@ -17,7 +17,7 @@ import { blank, clamp, round } from './project.ts'
 import type { Project } from './project.ts'
 import { mounts } from './styleData.ts'
 import { imageFile } from './images.ts'
-import { snapshot, saveFile, safeName } from './storage.ts'
+import { snapshot, saveFile, safeName, parseData } from './storage.ts'
 import { modelData, modelJSON, readModel } from './mcmodel.ts'
 import { appendModel } from './files.ts'
 import { closeShelf, filePick, retrieve, saveEntry, shelf } from './localShelf.ts'
@@ -165,8 +165,20 @@ function tryMount(a: Studio, b: Project, anchor?: number) {
 }
 export async function tryModel(a: Studio, file: File, mount?: number) {
   if (file.size > 32 * 1024 * 1024) throw Error('模型请控制在 32 MB 内')
-  const model = readModel(JSON.parse(await file.text()), true)
-  tryMount(a, model, mount)
+  if (a.busy || a.exporting) return
+  a.busy = true
+  try {
+    const data = parseData(await file.text())
+    const model = readModel(data, true)
+    const scene = model.parts.some((n) => n.setPiece || n.lamp || n.figure)
+    const actor = (data as Project).parts.some((n) => n.role === 'player' || n.role === 'guest_player')
+    const anchor = mount ?? model.parts.find((n) => !n.parent && n.mount !== undefined)?.mount
+    if (!scene && !actor && anchor !== undefined && hasPlayer(a.p)) return tryMount(a, model, anchor)
+    await appendModel(a, { project: model, warnings: [] }, null)
+    notify('已加入场景 · ' + model.name)
+  } finally {
+    a.busy = false
+  }
 }
 export function pixelStart(a: Studio, anchor?: number) {
   showDialog(

@@ -1,3 +1,4 @@
+import { lightSurface } from './lighting.ts'
 import { faceBox, shiftFace } from './mccag/index.js'
 import type { Studio } from './studio.ts'
 import { $ } from './ui.ts'
@@ -44,9 +45,20 @@ export class ExpressionLayer {
       map.magFilter = map.minFilter = NearestFilter
       map.generateMipmaps = false
       map.colorSpace = SRGBColorSpace
-      const mat = new MeshLambertMaterial({ map, alphaTest: 0.26, side: DoubleSide })
-      mat.userData.expression = true
       const old = cube.material[4]
+      const emission = model.emissive.get(old) ?? 0
+      const mat = lightSurface(
+        new MeshLambertMaterial({
+          map,
+          alphaTest: 0.26,
+          side: DoubleSide,
+          emissive: old.emissive,
+          emissiveMap: emission ? map : null,
+          emissiveIntensity: emission,
+        }),
+      )
+      if (emission) model.emissive.set(mat, emission)
+      mat.userData.expression = true
       const box = cube.geometry,
         groups = box.groups.slice(),
         uv = box.getAttribute('uv')
@@ -56,6 +68,7 @@ export class ExpressionLayer {
         box.groups = groups
         uv.array.set(saved, 32)
         uv.needsUpdate = true
+        model.emissive.delete(mat)
         mat.dispose()
         map.dispose()
       })

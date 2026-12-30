@@ -20,18 +20,24 @@ export type Tool =
   | 'arrange'
 export const session = {
   mode: 'photo' as Mode,
-  tool: 'orbit' as Tool,
+  tool: 'select' as Tool,
   tab: 'camera',
+  dock: 'pose',
+  sceneLight: true,
   selected: 'player',
   extra: new Set<string>(),
   texture: 'skin',
   face: 'south' as Side,
   collapsed: new Set(['head', 'body', 'ra', 'la', 'rl', 'll']),
   ink: '#5596f8',
+  recentInk: [] as string[],
   radius: 1,
   mirror: false,
   uvGrid: true,
   guides: false,
+  treeQuery: '',
+  treeFilter: 'all',
+  paintScope: 'face' as 'face' | 'part' | 'all',
   activeClip: 0,
   track: 'parts' as Track,
   time: 0,
@@ -50,6 +56,8 @@ export function captureWorkspace(p: Project) {
     mode: s.mode,
     tool: s.tool,
     tab: s.tab,
+    dock: s.dock,
+    sceneLight: s.sceneLight,
     selected: s.selected,
     extra: [...s.extra],
     collapsed: [...s.collapsed],
@@ -58,6 +66,7 @@ export function captureWorkspace(p: Project) {
     ink: s.ink,
     radius: s.radius,
     mirror: s.mirror,
+    paintScope: s.paintScope,
     uvGrid: s.uvGrid,
     guides: s.guides,
     clip: p.clips[s.activeClip]?.id ?? p.clips[0].id,
@@ -70,10 +79,10 @@ export function captureWorkspace(p: Project) {
 }
 export type Workspace = ReturnType<typeof captureWorkspace>
 const toolsByMode: Record<Mode, Tool[]> = {
-  photo: ['orbit', 'pan', 'zoom'],
+  photo: ['select', 'pan', 'zoom'],
   model: ['select', 'move', 'rotate', 'scale', 'pivot', 'arrange'],
-  paint: ['pen', 'rubber', 'fill', 'pick'],
-  animate: ['rotate', 'move', 'scale', 'select'],
+  paint: ['select', 'pen', 'rubber', 'fill', 'pick'],
+  animate: ['select', 'rotate', 'move', 'scale'],
 }
 export function restoreWorkspace(p: Project, state: unknown) {
   const w = state as Workspace
@@ -82,7 +91,10 @@ export function restoreWorkspace(p: Project, state: unknown) {
   const ids = new Set(p.parts.map((n) => n.id))
   const existing = (list: string[]) =>
     new Set(Array.isArray(list) ? list.slice(0, 1024).filter((id) => ids.has(id)) : [])
+  s.dock = ['pose', 'look', 'angle', 'light', 'bg', 'fx'].includes(w.dock) ? w.dock : 'pose'
+  s.sceneLight = w.sceneLight !== false
   s.mode = w.mode
+  s.paintScope = w.paintScope === 'all' || w.paintScope === 'part' ? w.paintScope : 'face'
   s.track = w.track === 'camera' ? 'camera' : 'parts'
   const available = editingCamera() ? toolsByMode.photo : toolsByMode[w.mode]
   s.tool = available.includes(w.tool) ? w.tool : available[0]

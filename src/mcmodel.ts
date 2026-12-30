@@ -44,8 +44,24 @@ function copyPart(n: Part, frame?: Sample): Part {
     color,
     faces,
     ...(role ? { role } : {}),
+    ...(n.figure ? { figure: true } : {}),
     ...(n.setPiece ? { setPiece: n.setPiece } : {}),
-    ...(n.lamp ? { lamp: { color: n.lamp.color, power: n.lamp.power, distance: n.lamp.distance } } : {}),
+    ...(n.primitive ? { primitive: { kind: n.primitive.kind, segments: n.primitive.segments } } : {}),
+    ...(n.lamp
+      ? {
+          lamp: {
+            color: n.lamp.color,
+            power: n.lamp.power,
+            distance: n.lamp.distance,
+            ...(n.lamp.kind ? { kind: n.lamp.kind } : {}),
+            ...(n.lamp.width !== undefined ? { width: n.lamp.width } : {}),
+            ...(n.lamp.height !== undefined ? { height: n.lamp.height } : {}),
+            ...(n.lamp.angle !== undefined ? { angle: n.lamp.angle } : {}),
+            ...(n.lamp.softness !== undefined ? { softness: n.lamp.softness } : {}),
+          },
+        }
+      : {}),
+    ...(n.emissionColor ? { emissionColor: n.emissionColor } : {}),
     ...(n.emission !== undefined ? { emission: n.emission } : {}),
     ...(n.mount !== undefined ? { mount: n.mount } : {}),
     ...(n.bend !== undefined ? { bend: n.bend } : {}),
@@ -79,7 +95,7 @@ export function modelData(p: Project, selection?: string[], frame?: Sample): Mod
   const roots = selection
     ? selectionRoots(p, selection).map((id) => byId.get(id)!)
     : p.parts.filter((n) => !n.parent)
-  if (!roots.length) throw Error('请先选择一个有方块的模型或分组')
+  if (!roots.length) throw Error('请先选择一个模型或分组')
   const ids = new Set(roots.map((n) => n.id))
   const selected = (n: Part) => {
     let parent: Part | undefined = n
@@ -133,7 +149,7 @@ export function modelJSON(p: Project, data: ModelData, name = p.name, author = p
   if (!validAuthor(author ?? '')) throw Error('请检查署名，最多 64 个字符')
   if (!name.trim() || name.trim().length > 160) throw Error('请输入模型名称')
   const { parts, textures, pose, slim, relief } = data
-  if (!parts.some((n) => n.kind === 'cube')) throw Error('没有可保存的方块')
+  if (!parts.some((n) => n.kind === 'cube')) throw Error('没有可保存的模型部件')
   checkProject({ ...blank(), name, parts, textures, pose, slim, relief })
   const identity = { modelId: uid(), sourceProjectId: p.identity.projectId, ...credit(author) }
   const header = headerFor('mcmodel', name.trim(), identity, parts)
@@ -144,7 +160,7 @@ export function readModel(data: unknown, append = false): Project {
   if (header?.format !== 'mcmodel') throw Error('请选择 .mcmodel 模型文件')
   const { parts, textures, pose, slim, relief } = data as ModelData
   const p = checkProject({ ...blank(), name: header.name, parts, textures, pose, slim, relief })
-  if (!p.parts.some((n) => n.kind === 'cube')) throw Error('模型中没有可用的方块')
+  if (!p.parts.some((n) => n.kind === 'cube')) throw Error('模型中没有可用的部件')
   p.parts = p.parts.map((n) => copyPart(n))
   p.textures = usedTextures(p.parts, p.textures)
   const source = {

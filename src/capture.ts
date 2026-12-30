@@ -1,3 +1,6 @@
+import { applyLight, lenses } from './photoPresets.ts'
+import { editStyle } from './styleData.ts'
+import { camera, pose } from './project.ts'
 import { hideScenery } from './sceneGraph.ts'
 import { Stage } from './stage.ts'
 import { samplePart } from './actions.ts'
@@ -41,10 +44,20 @@ export function still(stage: Stage, p: Project) {
 }
 export function setupThumb(stage: Stage, initial: Project, type: string, index: number) {
   const p = structuredClone(initial)
-  if (type === 'view' || type === 'look' || type === 'angle') {
+  if (type === 'pose') {
+    p.camera = camera()
+    p.photo = undefined
+    delete p.still
+    for (const n of p.parts) if (!n.parent && n.id !== 'player') n.hidden = true
+    p.world.sky = 'clear'
+    p.world.shadow = false
+    pose(p, index)
+    still(stage, p)
+    autoFrame(stage, p, 'full', 0.8)
+  } else if (type === 'view' || type === 'look' || type === 'angle') {
     const crop =
       type === 'view'
-        ? changePose(p, index)
+        ? changePose(p, index, true)
         : type === 'look'
           ? applyLook(p, index)
           : anglePose(p, index)
@@ -70,7 +83,22 @@ export function setupThumb(stage: Stage, initial: Project, type: string, index: 
     }
     still(stage, p)
     autoFrame(stage, p, crop)
-  } else still(stage, p)
+  } else {
+    if (type === 'light') applyLight(p.world, index)
+    if (type === 'filter' || type === 'ornament') editStyle(p)[type] = index
+    if (type === 'posterStyle') {
+      const f = editStyle(p)
+      f.banner = index
+      f.captionY = index === 4 ? 18 : 85
+      f.caption ||= p.name.slice(0, 60)
+    }
+    if (type === 'lens') {
+      const { kind, lens, fov } = lenses[index]
+      Object.assign(p.camera, { kind, lens, fov })
+    }
+    if (p.framing) stage.useFraming(p.framing)
+    still(stage, p)
+  }
   return p
 }
 let thumbKey = '',
@@ -90,6 +118,8 @@ export function queueThumbs(p: Project, root: HTMLElement) {
     p.slim,
     p.relief,
     p.still,
+    p.framing,
+    p.name,
   ])
   const refs = p.textures.map((t) => t.src).concat(p.world.background ?? '')
   if (thumbKey !== key || images.length !== refs.length || refs.some((v, i) => images[i] !== v)) {
@@ -114,7 +144,11 @@ export function queueThumbs(p: Project, root: HTMLElement) {
       const k = img.dataset.sample!
       const [type, value] = k.split(':')
       const sample = setupThumb(stage, raw, type, Number(value))
-      stage.draw(sample, 196, 196, false, dest)
+      const [u, v] =
+        ['look', 'pose', 'view'].includes(type) || sample.camera.frame === '自由'
+          ? [1, 1]
+          : sample.camera.frame.split(':').map(Number)
+      stage.draw(sample, 176 * Math.min(1, u / v), 176 * Math.min(1, v / u), false, dest)
       img.src = dest.toDataURL()
       cache.set(k, img.src)
       await tick()

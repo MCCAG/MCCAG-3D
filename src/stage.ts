@@ -1,3 +1,4 @@
+import { isolatedLamp } from './lighting.ts'
 import * as T from 'three'
 import { Model, rad, imageOf } from './mesh.ts'
 import type { CameraState, Framing, Project, World } from './project.ts'
@@ -55,6 +56,7 @@ export class Stage {
   renderer: T.WebGLRenderer
   model = new Model()
   scene = new T.Scene()
+  isolatedLights = new T.Group()
   lights = new T.HemisphereLight(0xfffaff, 0xd7e4ff, 2)
   sun = new T.DirectionalLight(0xfff6ea, 2)
   edge = new T.DirectionalLight(0xfff4fb, 1.2)
@@ -115,6 +117,7 @@ export class Stage {
     this.edge.position.set(12, 14, -22)
     this.scene.add(
       this.model.root,
+      this.isolatedLights,
       this.lights,
       this.sun,
       this.sun.target,
@@ -192,7 +195,7 @@ export class Stage {
     cam.translateY((c.y * span) / 100)
     cam.updateMatrixWorld()
   }
-  illuminate(w: World, helpers = true, anchor?: Framing) {
+  illuminate(w: World, helpers = true, anchor?: Framing, source?: Project) {
     // Lights and shadows stay fixed over a take, even if its camera moves.
     const size = anchor?.span ?? this.span
     const center = anchor ? new T.Vector3(...anchor.center) : this.center
@@ -203,7 +206,39 @@ export class Stage {
     this.grid.position.set(x, floor - 0.08, z)
     this.grid.material.uniforms.size.value = size
     this.grid.material.uniforms.anchor.value.set(x, z)
-    this.shadow.visible = w.shadow && w.ground !== false
+    const lit = w.lighting !== false
+    this.shadow.visible = lit && w.shadow && w.ground !== false
+    this.sun.visible = this.edge.visible = lit
+    for (const [mat, power] of this.model.emissive) mat.emissiveIntensity = lit ? power : 0
+    this.isolatedLights.clear()
+    const original =
+      lit && source && this.model.lamps.size ? new Map(source.parts.map((n) => [n.id, n])) : undefined
+    for (const [id, light] of this.model.lamps) {
+      light.visible = lit
+      if (!original) continue
+      let n = original.get(id),
+        visible = !!n
+      while (n && visible) {
+        visible = !n.hidden
+        n = n.parent ? original.get(n.parent) : undefined
+      }
+      light.visible = false
+      if (visible) {
+        const copy = isolatedLamp(light)
+        copy.visible = true
+        light.getWorldPosition(copy.position)
+        this.isolatedLights.add(copy)
+      }
+    }
+    if (!lit) {
+      // A uniform white hemisphere cancels Lambert's 1/pi factor, showing the
+      // original texels without directional shading, tint, glow or shadows.
+      this.lights.color.set(0xffffff)
+      this.lights.groundColor.set(0xffffff)
+      this.lights.intensity = Math.PI
+      this.sun.castShadow = false
+      return
+    }
     this.lights.color.set(w.ambientColor ?? '#fffaff')
     this.lights.groundColor.set(w.groundColor ?? '#d7e4ff')
     this.shadow.material.color.set(w.groundColor ?? '#ffffff')
@@ -237,6 +272,7 @@ export class Stage {
     dest = this.canvas,
     framing?: Framing,
     anchor?: Framing,
+    lightSource?: Project,
   ) {
     const width = Math.max(1, Math.round(w)),
       height = Math.max(1, Math.round(h))
@@ -266,8 +302,8 @@ export class Stage {
       this.lastPhoto = this.image
     }
     this.lens(p.camera, width, height, framing)
-    this.illuminate(sky, helpers && !hasFinish(p.photo), anchor)
     this.model.expression(p.face)
+    this.illuminate(sky, helpers && !hasFinish(p.photo), anchor, lightSource)
     const r = this.renderer
     if (r.domElement.width !== width || r.domElement.height !== height) r.setSize(width, height, false)
     if (p.camera.lens !== 0) {

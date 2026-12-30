@@ -44,9 +44,8 @@ export function nextSkin(a: Studio) {
 export async function smartDrop(a: Studio, files: File[], mount?: number, shift = false) {
   if (!files.length || $<HTMLDialogElement>('modal').open) return
   const f = files[0]
+  if (!shift && files.length === 1 && /\.mcmodel$/i.test(f.name)) return tryModel(a, f, mount)
   if (shift || s.mode === 'paint') return importUserFiles(a, files)
-  if (files.length === 1 && /\.mcmodel$/i.test(f.name) && mount !== undefined)
-    return tryModel(a, f, mount)
   if (files.some((t) => !t.name.toLowerCase().endsWith('.png'))) return importUserFiles(a, files)
   const h = await imageFile(f, 'texture')
   const fits = h.w % 64 === 0 && h.w <= 1024 && (h.w === h.h || h.w === h.h * 2)
@@ -63,7 +62,7 @@ export async function smartDrop(a: Studio, files: File[], mount?: number, shift 
   const actions = [
     ['skin', '换主角皮肤', '用这张 PNG 替换当前皮肤，保留原姿势。'],
     ['pixel', '做成配件', '佩戴到' + mounts[mount ?? 0] + '，不替换皮肤。'],
-    ['guest', '加入合影', '新增独立角色，自动站位。'],
+    ['guest', '加入合影', '仅放置新角色。'],
     ['batch', '批量出图', '使用同一套摄影设置，逐个生成。'],
   ]
   const order = files.length > 1 ? [3, 2] : mount !== undefined ? [1, 0, 2] : [0, 2, 1]

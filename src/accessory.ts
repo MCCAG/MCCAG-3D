@@ -166,7 +166,7 @@ export function appendPixel(p: Project, stamp: Stamp, settings: PixelOptions) {
   if (!available(p, settings.mount)) throw Error('请先解锁' + mounts[settings.mount] + '对应的骨骼')
   const { root, parts, texture } = extrude(stamp, settings)
   if (p.parts.length + parts.length > 1024) throw Error('合计超过 1024 个部件，请降低轮廓精度')
-  if (p.textures.length >= 64) throw Error('合计超过 64 张纹理，请先清理工程')
+  if (p.textures.length >= 64) throw Error('合计超过 64 张贴图，请先清理工程')
   p.parts.push(...parts)
   p.textures.push(texture)
   return root

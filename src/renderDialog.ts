@@ -1,13 +1,20 @@
 import { canvas, capture, still, tick } from './capture.ts'
 import { session as s } from './session.ts'
 import { snapshot, saveFile, safeName } from './storage.ts'
-import { renderSize, ratioLabel, resolutionPresets, sampleScale, validRender } from './renderData.ts'
+import {
+  shotSize,
+  renderSize,
+  ratioLabel,
+  resolutionPresets,
+  sampleScale,
+  validRender,
+} from './renderData.ts'
 import type { Layer, RenderSpec } from './renderData.ts'
 import { sceneLayer, hasSet } from './sceneGraph.ts'
 import { splitPacks, zipGroup } from './delivery.ts'
 import type { Download } from './delivery.ts'
 import type { Studio } from './studio.ts'
-import type { Project, CameraView } from './project.ts'
+import type { Project, CameraView, Framing } from './project.ts'
 import type { Stage } from './stage.ts'
 import { $, showDialog, icon, esc, button, notify } from './ui.ts'
 
@@ -28,14 +35,22 @@ const imageBlob = (canvas: HTMLCanvasElement, options: RenderSpec) => {
   )
 }
 // The high-quality path supersamples only within the GPU and project pixel limits.
-function renderTo(stage: Stage, p: Project, o: RenderSpec, dest: HTMLCanvasElement, preview = false) {
+function renderTo(
+  stage: Stage,
+  p: Project,
+  o: RenderSpec,
+  dest: HTMLCanvasElement,
+  preview = false,
+  lightSource?: Project,
+  anchor?: Framing,
+) {
   const scale = preview
     ? Math.min(1, 870 / Math.max(o.width, o.height))
     : sampleScale(o, stage.renderer.capabilities.maxTextureSize)
   const w = Math.round(o.width * scale),
     h = Math.round(o.height * scale)
   const target = scale > 1 ? canvas() : dest
-  stage.draw(p, w, h, false, target, p.framing)
+  stage.draw(p, w, h, false, target, p.framing, anchor, lightSource)
   if (target !== dest) {
     dest.width = o.width
     dest.height = o.height
@@ -95,14 +110,16 @@ export function renderDialog(a: Studio) {
   const [width, height] = renderSize(initial.camera.frame, a.lastRatio, saved)
   const option = (v: string | number, name: string) =>
     '<option value="' + v + '">' + esc(name) + '</option>'
-  const selected = a.current
+  const selected = a.current?.lamp ? undefined : a.current
+  const lightAnchor = structuredClone(a.lightAnchor)
   showDialog(
     '摄影 · 渲染图片',
     `<div id="render4"><div class="render-left4">
     <div class="render-canvas4 checker"><canvas width="1" height="1" id="renderPreview4"></canvas></div>
-    <div class="row render-info4"><span id="renderInfo4"></span><button class="small outline" id="useFrame4">${icon('Scan', 16)}应用构图</button></div>
+    <div class="row render-info4"><span id="renderInfo4"></span><button class="small outline" id="useFrame4">${icon('Scan', 16)}设为当前构图</button></div>
     <div class="render-presets4">${resolutionPresets.map(([label, w, h], i) => '<button data-resolution="' + i + '"><strong>' + label + '</strong><small>' + w + ' × ' + h + '</small></button>').join('')}</div>
-    <div class="buttons4 render-links4">${button('x:bundle', '成套出图', 'Boxes', 'small')}${button('x:poster', '海报排版', 'Image', 'small')}${button('export', '其他导出', 'Download', 'small')}</div>
+    <div class="buttons4 render-links4">${button('x:bundle', '套图与批量', 'Boxes', 'small')}${button('x:poster', '海报排版', 'Image', 'small')}${fromAnimation ? button('video', '导出视频', 'Clapperboard', 'small') : button('moreFormat', '四面图', 'Grid2X2', 'small')}</div>
+   ${shots.length ? '<div id="shotPreviews5"></div>' : ''}
   </div>
   <fieldset id="renderSettings4">
     <label>机位<select id="view4">${option(0, main) + shots.map((v, i) => option(i + 1, v.name)).join('')}</select></label>
@@ -115,11 +132,12 @@ export function renderDialog(a: Studio) {
     <div id="lossy4" hidden><div class="row">图像质量<output id="compressionLabel4"></output></div><input id="compression4" type="range" min="30" max="100" value="${saved?.quality ?? 94}"></div>
     <div class="render-checks4">
     ${toggle('effects4', '摄影特效', saved?.effects ?? true)}${toggle('shadow4', '阴影', saved?.shadows ?? source.world.shadow)}
-    ${toggle('high4', '精细抗锯齿', saved?.high ?? true)}${toggle('fitImage4', '重新取景', false)}
+    ${toggle('high4', '精细抗锯齿', saved?.high ?? true)}${toggle('fitImage4', '自动取景', false)}
     </div>
+    <div id="lightOption5" hidden>${toggle('keepLights5', '保留场景光', true)}</div>
     <div id="renderNote4" class="note4"></div>
     <button class="primary full" id="renderSave4">${icon('ImageDown')}渲染并下载</button>
-    ${shots.length ? '<button class="secondary full" id="renderAlbum4">导出收藏机位 · ' + shots.length + ' 张</button>' : ''}
+    ${shots.length ? '<div class="album5"><select id="albumSize5" aria-label="收藏机位尺寸"><option value="original">各用原画幅</option><option value="same">统一尺寸</option></select><button class="secondary" id="renderAlbum4">导出机位 · ' + shots.length + ' 张</button></div>' : ''}
   </fieldset></div><div id="renderMessage4" role="status"></div><div id="renderFiles4" class="buttons4"></div>`,
     true,
   )
@@ -156,6 +174,15 @@ export function renderDialog(a: Studio) {
       selected?.id ?? '',
       field('fitImage4').checked,
     )
+  const originalSizes = () => $<HTMLSelectElement>('albumSize5')?.value === 'original'
+  const shotSpec = (view: CameraView, spec: RenderSpec) =>
+    originalSizes() ? { ...spec, ...shotSize(view.camera.frame, a.lastRatio, spec) } : spec
+  const lights = () =>
+    field('layer4').value === 'all'
+      ? undefined
+      : field('keepLights5').checked
+        ? source
+        : { ...source, parts: [] }
   const redraw = () => {
     if (!active() || running) return
     const rev = ++version
@@ -165,6 +192,7 @@ export function renderDialog(a: Studio) {
     transparent.disabled = jpeg
     if (jpeg && transparent.selected) field('backdrop4').value = 'white'
     const spec = read()
+    $('lightOption5').hidden = field('layer4').value === 'all' || !source.parts.some((n) => n.lamp)
     $('lossy4').hidden = spec.format === 'png'
     $('compressionLabel4').textContent = spec.quality + '%'
     const good = validRender(spec)
@@ -194,8 +222,44 @@ export function renderDialog(a: Studio) {
           await stage.load(source)
           if (!active() || rev !== version) return
           const photo = getPhoto(stage, spec)
-          renderTo(stage, photo, spec, preview, true)
+          renderTo(stage, photo, spec, preview, true, lights(), lightAnchor)
           preview.dataset.ready = 'true'
+          const strip = $('shotPreviews5')
+          if (!strip) return
+          strip.replaceChildren()
+          for (const [i, shot] of shots.entries()) {
+            if (!active() || rev !== version) return
+            const target = shotSpec(shot, spec),
+              tile = document.createElement('button'),
+              image = canvas()
+            const label = target.width + ' × ' + target.height
+            tile.title = shot.name + ' · ' + label
+            tile.setAttribute('aria-label', tile.title)
+            tile.textContent = label
+            tile.prepend(image)
+            tile.classList.toggle('on', shot === selectedView())
+            tile.onclick = () => {
+              field('view4').value = String(i + 1)
+              size(target.width, target.height)
+            }
+            strip.append(tile)
+            const thumb = getPhoto(stage, target, shot)
+            const scale = Math.min(1, 200 / Math.max(target.width, target.height))
+            renderTo(
+              stage,
+              thumb,
+              {
+                ...target,
+                width: Math.round(target.width * scale),
+                height: Math.round(target.height * scale),
+              },
+              image,
+              true,
+              lights(),
+              lightAnchor,
+            )
+            await tick()
+          }
         }).catch(fail),
       85,
     )
@@ -213,10 +277,16 @@ export function renderDialog(a: Studio) {
   $('swap4').onclick = () => size(read().height, read().width)
   for (const el of $('renderSettings4').querySelectorAll<HTMLInputElement>('input,select'))
     el.oninput = redraw
-  $('view4').onchange = () => size(...renderSize(selectedView().camera.frame, a.lastRatio, saved))
+  $('view4').onchange = () => {
+    if (!originalSizes()) return redraw()
+    const old = read(),
+      spec = validRender(old) ? old : { width, height }
+    const next = shotSize(selectedView().camera.frame, a.lastRatio, spec)
+    size(next.width, next.height)
+  }
   $('layer4').onchange = () => {
     const layer = field('layer4').value
-    field('fitImage4').checked = layer === 'part'
+    field('fitImage4').checked = false
     field('backdrop4').value =
       layer === 'subject' || layer === 'part'
         ? field('format4').value === 'jpeg'
@@ -243,9 +313,9 @@ export function renderDialog(a: Studio) {
         a.freeView = undefined
         s.mode = 'photo'
         s.tab = 'camera'
-        s.tool = 'orbit'
+        s.tool = 'select'
       })
-      notify('已应用构图，画面范围只在渲染时生效')
+      notify('构图已更新。分层仅用于导出。')
     }).catch(fail)
   const exportImages = async (album: boolean) => {
     const spec = read()
@@ -272,9 +342,10 @@ export function renderDialog(a: Studio) {
           if (!active()) return
           message('正在渲染 ' + (i + 1) + ' / ' + chosen.length)
           await tick()
-          const photo = getPhoto(stage, spec, view)
-          renderTo(stage, photo, spec, output)
-          const blob = await imageBlob(output, spec)
+          const item = album ? shotSpec(view, spec) : spec
+          const photo = getPhoto(stage, item, view)
+          renderTo(stage, photo, item, output, false, lights(), lightAnchor)
+          const blob = await imageBlob(output, item)
           const name = album
             ? String(i + 1).padStart(2, '0') + '-' + safeName(shots[i].name)
             : safeName(source.name)
@@ -306,7 +377,11 @@ export function renderDialog(a: Studio) {
       if (multiple) message('已下载首个分包，请继续下载剩余分包')
       else {
         modal.close()
-        notify('已渲染 ' + files.length + ' 张 ' + spec.width + ' × ' + spec.height + ' 图片')
+        notify(
+          album && originalSizes()
+            ? '已按原画幅导出 ' + files.length + ' 张图片'
+            : '已渲染 ' + files.length + ' 张 ' + spec.width + ' × ' + spec.height + ' 图片',
+        )
       }
     } finally {
       a.exporting = running = false

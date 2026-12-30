@@ -160,8 +160,8 @@ export function changeGear(p: Project, o: Rig, change = slots) {
     else dress(p, slot as Slot, o)
   }
 }
-export function clearGear(p: Project) {
-  for (const n of [...p.parts]) if (n.wear) removeBranch(p, n.id)
+export function clearGear(p: Project, only = slots) {
+  for (const n of [...p.parts]) if (n.wear && only.includes(n.wear.slot)) removeBranch(p, n.id)
 }
 export function updateHeld(n: Part, key: string, value: number | boolean) {
   if (!n.wear) return

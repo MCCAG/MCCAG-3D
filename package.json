@@ -1,6 +1,6 @@
 {
   "name": "mccag-3d",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "MCCAG 3D · Minecraft 皮肤建模与摄影工作室",
   "type": "module",
@@ -19,6 +19,8 @@
     "smoke:menus": "node tools/context-smoke.mjs",
     "smoke:camera": "node tools/camera-smoke.mjs",
     "smoke:site": "node tools/site-smoke.mjs",
+    "smoke:video": "node tools/video-smoke.mjs",
+    "smoke:studio": "node tools/studio-smoke.mjs",
     "smoke:creation": "node tools/creation-smoke.mjs",
     "showcase": "node tools/showcase.mjs && node tools/creation-showcase.mjs"
   },

@@ -100,6 +100,8 @@ export function duplicate(p: Project, id: string, mirror = false) {
   if (!root) throw Error('先选择一个部件')
   if (locked(p, root)) throw Error('请先解锁部件')
   const ids = descendants(p.parts, id)
+  if (p.parts.filter((n) => n.lamp).reduce((c, n) => c + (ids.has(n.id) ? 2 : 1), 0) > 8)
+    throw Error('最多 8 盏独立灯光')
   if (p.parts.length + ids.size > 1024) throw Error('单个工程最多 1024 个部件')
   const map = new Map(Array.from(ids, (k) => [k, uid()]))
   const list = structuredClone(p.parts.filter((n) => ids.has(n.id)))

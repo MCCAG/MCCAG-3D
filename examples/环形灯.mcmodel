@@ -1,0 +1,22 @@
+{
+  "format": "mcmodel",
+  "formatVersion": 1,
+  "generator": {
+    "name": "MCCAG 3D",
+    "website": "https://3d.mccag.cn/",
+    "version": "0.5.0"
+  },
+  "name": "环形灯",
+  "identity": {
+    "modelId": "1a4bb639-6421-479c-a579-e17db11df9fe",
+    "sourceProjectId": "83abd125-b3f9-4e26-bbe5-4afc00d70c64",
+    "author": "MCCAG"
+  },
+  "savedAt": "2026-12-30T12:52:06.128Z",
+  "sources": [],
+  "pose": "",
+  "slim": false,
+  "relief": true,
+  "parts": [{"id":"6c5ead54-e388-4632-987e-8897f7f7484c","name":"环形灯","parent":null,"kind":"cube","hidden":false,"locked":false,"center":[0,0,0],"size":[50,50,2],"inflate":0,"color":"#fff2fb","faces":{},"primitive":{"kind":"torus","segments":96},"emissionColor":"#ffffff","emission":122,"pos":[0,25,-23],"rot":[0,0,0],"scale":[1,1,1]}],
+  "textures": []
+}

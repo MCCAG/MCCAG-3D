@@ -136,7 +136,7 @@ try {
   await visible('全选')
   await choose('全选')
   await click('close')
-  stage = '纹理列表'
+  stage = '贴图列表'
   await right('.tex')
   await capture('texture')
   await choose('复制为独立贴图')
@@ -179,7 +179,7 @@ try {
   await visible('复制关键帧')
   await capture('animation')
   await choose('复制关键帧')
-  const track = await $('[data-track="parts"] .frames').boundingBox()
+  const track = await $('[data-owner="ra"] .frames').boundingBox()
   await page.mouse.click(track.x + track.width / 3, track.y + 14, { button: 'right' })
   await choose('粘贴关键帧')
   const result = await save('粘贴关键帧')
@@ -191,6 +191,8 @@ try {
   assert.equal(await $('html').getAttribute('data-accent'), 'rose')
   await page.setViewportSize({ width: 1024, height: 650 })
   await page.mouse.click(982, 614, { button: 'right' })
+  await visible('主题')
+  await page.evaluate(() => window.dispatchEvent(new Event('resize')))
   await item('主题').hover()
   await visible('湖水青')
   await capture('edge')

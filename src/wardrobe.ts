@@ -1,5 +1,4 @@
 import { inventory, rememberItem, categories, itemName } from './inventory.ts'
-import { hasSet } from './sceneGraph.ts'
 import names from './mccag/names.json' with { type: 'json' }
 import { armorSlots, equipment, firstItem, outfits, materials } from './mccag/index.js'
 import type { Slot } from './mccag/index.js'
@@ -8,7 +7,6 @@ import type { Hand } from './gear.ts'
 import { skinOf } from './project.ts'
 import { session as s } from './session.ts'
 import { slots } from './styleData.ts'
-import { autoFrame } from './avatar.ts'
 import type { Studio } from './studio.ts'
 import { $, ib, showDialog, range, esc } from './ui.ts'
 import type { Project } from './project.ts'
@@ -20,18 +18,18 @@ export function dressPanel(p: Project) {
     o[slot] === 'none' ? base : base + ' · ' + gearName(o[slot]).slice(0, 2)
   return `<div class="propScroll">${
     hasPlayer(p)
-      ? `<section>${title('套装与装备', button('x:ward:reset', '卸下全部', 'RotateCcw', 'small'))}
+      ? `<section>${title('套装与装备', button('x:ward:clothes', '卸下装备', 'RotateCcw', 'small'))}
     <div class="opt-grid">${button('x:ward:suit', '套装', 'Crown')}${button('x:ward:helmet', pick('helmet', '头饰'), 'UserRound')}
     ${button('x:ward:chestplate', pick('chestplate', '胸甲'), 'Box')}${button('x:ward:leggings', pick('leggings', '护腿'), 'PersonStanding')}
     ${button('x:ward:boots', pick('boots', '靴子'), 'Boxes')}${button('x:ward:armor', '全身盔甲', 'Layers')}</div></section>
-    <section>${title('双手持物')}<div class="opt-grid">${button('x:item:ra', '右手', 'Hand')}${button('x:item:la', '左手', 'Hand')}</div></section>
+    <section>${title('双手持物', button('x:ward:hands', '清空双手', 'RotateCcw', 'small'))}<div class="opt-grid">${button('x:item:ra', '右手', 'Hand')}${button('x:item:la', '左手', 'Hand')}</div></section>
     ${handSettings(p, 'ra')}${handSettings(p, 'la')}
     <section>${title('皮肤外层')}${segment('x:layer', o.layer, [
       ['raised', '立体'],
       ['flat', '贴合'],
       ['off', '关闭'],
     ])}
-    ${skinOf(p)?.h === 64 ? button('x:checkArms', '宽臂与细臂对照', 'UserRound', 'secondary full space-top') : ''}
+    ${skinOf(p)?.h === 64 ? button('x:checkArms', '对比臂型', 'UserRound', 'secondary full space-top') : ''}
     ${toggle('relief', '像素浮雕', p.relief !== false)}${toggle('coat4', '显示衣服外层', o.coat)}</section>`
       : ''
   }
@@ -167,7 +165,7 @@ export async function wardrobe(a: Studio, key: string, arg: string, value: strin
   const o = rigOf(a.p),
     p = a.p
   const hand = arg as Hand
-  if (key === 'ward' && arg !== 'reset') {
+  if (key === 'ward' && !['clothes', 'hands', 'reset'].includes(arg)) {
     gearPicker(a, arg)
     return
   }
@@ -191,21 +189,12 @@ export async function wardrobe(a: Studio, key: string, arg: string, value: strin
   $<HTMLDialogElement>('modal').close()
   const pane = $('properties').querySelector('.propScroll')?.scrollTop ?? 0
   await a.commit(() => {
-    if (key === 'ward') clearGear(p)
+    if (key === 'ward')
+      clearGear(p, arg === 'hands' ? slots.slice(4) : arg === 'clothes' ? slots.slice(0, 4) : slots)
     else changeGear(p, o, change)
     for (const n of p.parts) if (n.wear) s.collapsed.add(n.id)
   }, 'load')
   if (key === 'take' && value !== 'none') rememberItem(Number(value))
-  if (
-    !hasSet(p) &&
-    (change.includes('helmet') || change.includes('ra') || change.includes('la') || key === 'ward')
-  ) {
-    a.syncModel()
-    autoFrame(a.stage, p, p.photo?.onlyHead ? 'face' : (p.photo?.preset ?? 0) >= 21 ? 'half' : 'full')
-    a.stage.remember(p)
-    a.persist()
-    a.invalidate()
-  }
   const scroll = $('properties').querySelector('.propScroll')
   if (scroll) scroll.scrollTop = pane
 }

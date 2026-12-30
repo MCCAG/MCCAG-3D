@@ -1,16 +1,17 @@
-import { blank, camera, node } from './project.ts'
+import { blank, camera } from './project.ts'
 import type { Part, Project } from './project.ts'
 import type { Studio } from './studio.ts'
 import { session as s } from './session.ts'
 import { props, makeProp } from './sceneKit.ts'
 import { sets, makeSet, configureSet } from './sets.ts'
 import { floorObject, replaceSet, setRoot } from './sceneGraph.ts'
-import { checkProject, saveFile, safeName, snapshot } from './storage.ts'
-import { modelJSON, modelData } from './mcmodel.ts'
-import { capture, canvas, tick } from './capture.ts'
+import { checkProject, snapshot } from './storage.ts'
+import { saveSceneDialog, sceneRoots } from './sceneSave.ts'
+import { renderSize } from './renderData.ts'
+import { capture, canvas, tick, still } from './capture.ts'
 import { autoFrame } from './avatar.ts'
 import { find, locked } from './actions.ts'
-import { showDialog, button, esc, ib, range, colorField, title, notify, $ } from './ui.ts'
+import { showDialog, button, esc, notify, $ } from './ui.ts'
 import { editStyle } from './styleData.ts'
 
 const galleryCache = new Map<string, string>()
@@ -25,7 +26,6 @@ export function openSceneLibrary(a: Studio, kind = 'set') {
   const menu =
     button('x:scenes:set', '场景预设', 'Layers', set ? 'on' : '') +
     button('x:scenes:prop', '添加道具', 'Boxes', !set ? 'on' : '') +
-    button('x:newLight', '添加灯光', 'Sun') +
     button('import', '导入模型', 'FolderOpen')
   const tiles = items
     .map(
@@ -43,9 +43,6 @@ export function openSceneLibrary(a: Studio, kind = 'set') {
         '</button>',
     )
     .join('')
-  const activeInfo = active
-    ? '当前布景为「' + esc(active.name) + '」。切换布景会保留独立道具和角色。'
-    : '每套布景都能展开编辑，随时可以转到摄影取景。'
   const options = set
     ? '<div class="set-options4">' +
       option('keepCam4', '保留当前机位') +
@@ -53,29 +50,35 @@ export function openSceneLibrary(a: Studio, kind = 'set') {
       (active ? option('keepSet4', '保留并隐藏旧布景') : '') +
       '</div>'
     : ''
-  const controls = active
-    ? button('x:sceneSave:' + active.id, '保存布景', 'Download', 'outline') +
-      button('x:pieceEdit:' + active.id, '编辑布景', 'Box', 'secondary')
+  const current = active
+    ? `<div class="row"><strong>${esc(active.name)}</strong>${button('x:pieceEdit:' + active.id, '编辑', 'Box', 'small')}</div>`
+    : ''
+  const controls = sceneRoots(a.p).length
+    ? button('x:sceneSave:' + (active?.id || ''), '保存场景', 'Download', 'outline')
+    : ''
+  const go = s.mode === 'photo' ? '' : button('x:photoScene', '去摄影', 'Camera', 'outline')
+  const preview = set
+    ? `<div class="scenePreview5">
+    <div class="checker"><canvas id="setCanvas5" width="1" height="1"></canvas></div>
+    <h2 id="setName5">当前画面</h2>${options}
+    <p class="dim" id="setStatus5" role="status">选择左侧场景预览</p>
+    ${button('x:applySet', '应用场景', 'Check', 'primary full', '应用场景', 'id="applySet5" disabled')}
+    </div>`
     : ''
   showDialog(
     '场景库',
-    '<div class="set-nav4">' +
-      menu +
-      '</div><div class="set-grid4 ' +
-      (set ? '' : 'props4') +
-      '">' +
-      tiles +
-      '</div><p class="note4">' +
-      (set ? activeInfo : '加入后直接拖动道具摆放，按住空格可旋转视角。') +
-      '</p>' +
-      options +
-      '<div class="buttons4 space-top">' +
-      controls +
-      button('x:arrange', '摆放物体', 'Move', 'outline') +
-      button('x:photoScene', '去摄影', 'Camera', 'primary') +
-      '</div>',
+    `<div class="set-nav4">${menu}</div>
+    <div class="${set ? 'sceneBrowse5' : ''}"><div class="set-grid4 ${set ? '' : 'props4'}">${tiles}</div>${preview}</div>
+    <div class="sceneFooter5">${current}${controls}${button('x:arrange', '摆放物体', 'Move', 'outline')}${go}</div>`,
     true,
   )
+  if (set) {
+    const update = () => void previewScene(a, Number($('setCanvas5').dataset.index ?? -1))
+    $('modal')
+      .querySelectorAll<HTMLInputElement>('.set-options4 input')
+      .forEach((el) => (el.onchange = update))
+    update()
+  }
   const images = Array.from(modal().querySelectorAll<HTMLImageElement>('[data-piece]'))
   const queue = images.filter((img) => {
     const url = galleryCache.get(kind + img.dataset.piece)
@@ -107,19 +110,73 @@ export function openSceneLibrary(a: Studio, kind = 'set') {
     if (images[0]?.isConnected) void a.recover(e)
   })
 }
+type Candidate = { p: Project; parts: Part[] }
+const candidates = new WeakMap<HTMLElement, Candidate>()
+async function previewScene(a: Studio, index: number) {
+  const target = $<HTMLCanvasElement>('setCanvas5')
+  if (!target) return
+  const apply = $<HTMLButtonElement>('applySet5')
+  apply.disabled = true
+  candidates.delete(target)
+  const revision = String(Number(target.dataset.revision || 0) + 1)
+  target.dataset.index = String(index)
+  target.dataset.revision = revision
+  const current = () => target.isConnected && modal().open && target.dataset.revision === revision
+  $('setName5').textContent = sets[index]?.name ?? '当前画面'
+  for (const el of modal().querySelectorAll<HTMLElement>('[data-piece]'))
+    el.closest('button')!.classList.toggle('selected5', el.dataset.piece === String(index))
+  $('setStatus5').textContent = '正在预览…'
+  try {
+    const p = snapshot(a.p),
+      parts = index >= 0 ? makeSet(index) : [],
+      keep = checked('keepCam4')
+    if (index >= 0) {
+      replaceSet(p, parts, checked('keepSet4'))
+      configureSet(p, index, keep, checked('keepSun4'))
+    }
+    checkProject(p)
+    await capture(async (stage) => {
+      if (!current()) return
+      await stage.load(p)
+      if (!current()) return
+      if (index >= 0 && !keep) {
+        for (const n of p.parts)
+          if (n.role === 'player' || n.role === 'guest_player') floorObject(stage, p, n.id)
+      }
+      still(stage, p)
+      const [w, h] = renderSize(p.camera.frame, a.lastRatio)
+      const scale = 760 / Math.max(w, h)
+      stage.draw(p, w * scale, h * scale, false, target, p.framing)
+      if (index >= 0) {
+        candidates.set(target, { p, parts })
+        apply.disabled = false
+      }
+      $('setStatus5').textContent =
+        index < 0
+          ? '选择左侧场景预览'
+          : setRoot(a.p) && !checked('keepSet4')
+            ? '替换当前布景，保留独立道具和人物。'
+            : '保留原有道具和人物。'
+    })
+  } catch (e) {
+    if (current()) $('setStatus5').textContent = e instanceof Error ? e.message : '预览失败'
+  }
+}
 function choose(n: Part, tool: 'arrange' | 'move' = 'move') {
+  s.treeFilter = 'all'
+  s.treeQuery = ''
   s.selected = n.id
   s.extra.clear()
   s.mode = 'model'
   s.tool = tool
 }
-async function install(a: Studio, p: Project, added: Part[], isSet: boolean, keepCam = false) {
+async function install(a: Studio, p: Project, added: Part[], isSet: boolean) {
   if (p.parts.filter((n) => n.lamp).length > 8)
     throw Error('场景局部灯超过 8 盏，请先移除旧灯光或替换原布景')
   checkProject(p)
   a.busy = true
   const wasEmpty = !a.p.parts.length
-  const photo = s.mode === 'photo'
+  const photo = s.mode === 'photo' || s.mode === 'animate'
   modal().close()
   a.begin()
   try {
@@ -129,22 +186,18 @@ async function install(a: Studio, p: Project, added: Part[], isSet: boolean, kee
     for (const n of added) if (n.kind === 'group') s.collapsed.add(n.id)
     if (isSet) {
       if (photo) {
-        s.mode = 'photo'
-        s.tool = 'orbit'
+        s.tool = 'select'
         s.tab = 'camera'
       } else {
         choose(root)
         s.tool = 'select'
-      }
-      if (!keepCam) {
-        for (const n of p.parts)
-          if (n.role === 'player' || n.role === 'guest_player') floorObject(a.stage, p, n.id)
       }
     } else {
       choose(root, root.lamp ? 'move' : 'arrange')
       if (p.photo?.onlyHead) p.photo.onlyHead = false
     }
     a.finish()
+    if (isSet && !photo) a.fitEditor()
     a.layout()
     $('tree').querySelector('.node.on')?.scrollIntoView({ block: 'nearest' })
     notify(
@@ -160,8 +213,7 @@ async function install(a: Studio, p: Project, added: Part[], isSet: boolean, kee
     a.busy = false
   }
 }
-export function piecePanel(p: Project, n: Part) {
-  const lamp = n.lamp
+export function piecePanel(_p: Project, n: Part) {
   const actions =
     button('x:arrange', '摆放物体', 'Move', s.tool === 'arrange' ? 'on' : '') +
     button('x:floor:' + n.id, '贴到地面', 'Grid3X3')
@@ -169,8 +221,8 @@ export function piecePanel(p: Project, n: Part) {
   const classify =
     n.parent || n.role || n.lamp
       ? ''
-      : button('x:classify:' + n.id, set ? '转成普通模型' : '设为场景布景', 'Layers', 'quiet full small')
-  const save = set ? button('x:sceneSave:' + n.id, '保存布景', 'Download') : ''
+      : button('x:classify:' + n.id, set ? '转成普通模型' : '设为布景', 'Layers', 'quiet full small')
+  const save = set ? button('x:sceneSave:' + n.id, '保存场景', 'Download') : ''
   const piece = button('x:scenes:prop', '添加道具', 'Boxes')
   return (
     '<div class="opt-grid space-top">' +
@@ -178,41 +230,7 @@ export function piecePanel(p: Project, n: Part) {
     piece +
     button('x:photoScene', '去摄影', 'Camera') +
     '</div>' +
-    classify +
-    (lamp
-      ? '<div class="space-top">' +
-        title('局部灯光', ib('eye:' + n.id, n.hidden ? 'EyeOff' : 'Eye', '切换灯光')) +
-        colorField('lamp.color', '光色', lamp.color) +
-        range('lamp.power', '亮度', lamp.power, 0, 4000, '', 10) +
-        range('lamp.distance', '范围', lamp.distance, 1, 500) +
-        '</div>'
-      : '') +
-    (!n.role && !n.lamp && n.kind === 'cube'
-      ? range('n.emission', '自发光', n.emission ?? 0, 0, 250, '%')
-      : '') +
-    (p.parts.some((t) => t.lamp) ? '' : button('x:newLight', '添加局部灯光', 'Sun', 'quiet full small'))
-  )
-}
-export function lightsPanel(p: Project) {
-  const lamps = p.parts.filter((n) => n.lamp)
-  const list = lamps
-    .map(
-      (n) =>
-        '<div class="set-lamp4"><i style="background:' +
-        esc(n.lamp!.color) +
-        '"></i><span>' +
-        esc(n.name) +
-        '</span>' +
-        ib('x:pieceEdit:' + n.id, 'Move', '移动或调整灯光') +
-        ib('eye:' + n.id, n.hidden ? 'EyeOff' : 'Eye', '切换灯光') +
-        '</div>',
-    )
-    .join('')
-  return (
-    '<section>' +
-    title('局部灯光', ib('x:newLight', 'Plus', '添加局部灯光')) +
-    (list || '<p class="note4">可以在模型旁添加点光源。</p>') +
-    '</section>'
+    classify
   )
 }
 export async function sceneAction(a: Studio, k: string, arg: string, idx: number) {
@@ -220,40 +238,26 @@ export async function sceneAction(a: Studio, k: string, arg: string, idx: number
     openSceneLibrary(a, arg || 'set')
     return
   }
-  if (k === 'makePiece') {
-    const isSet = arg === 'set'
-    const parts = isSet ? makeSet(idx) : makeProp(idx)
-    const p = snapshot(a.p),
-      keepCamera = checked('keepCam4')
-    if (isSet) {
-      replaceSet(p, parts, checked('keepSet4'))
-      configureSet(p, idx, keepCamera, checked('keepSun4'))
-    } else {
-      const i = p.parts.filter((n) => n.setPiece === 'prop' && !n.lamp).length
-      if (p.parts.length)
-        parts[0].pos = [(i % 2 ? -1 : 1) * (14 + (i % 3) * 4), 0, Math.floor(i / 2) * 5 + 7]
-      p.parts.push(...parts)
-    }
-    await install(a, p, parts, isSet, keepCamera)
+  if (k === 'applySet') {
+    const input = candidates.get($('setCanvas5'))
+    if (input) await install(a, input.p, input.parts, true)
     return
   }
-  if (k === 'newLight') {
-    const count = a.p.parts.filter((n) => n.lamp).length
-    if (count >= 8) throw Error('每个工程最多 8 盏局部灯，请先移除一盏')
-    const lamp = node('点光源 ' + (count + 1), null, {
-      pos: [a.stage.center.x + 10, a.stage.center.y + 6, a.stage.center.z + 12],
-      setPiece: 'prop',
-      lamp: { color: '#ffd7a0', power: 680, distance: 48 },
-    })
-    const p = snapshot(a.p)
-    p.parts.push(lamp)
-    await install(a, p, [lamp], false)
+  if (k === 'makePiece') {
+    if (arg === 'set') return previewScene(a, idx)
+    const parts = makeProp(idx),
+      p = snapshot(a.p)
+    const i = p.parts.filter((n) => n.setPiece === 'prop' && !n.lamp).length
+    if (p.parts.length)
+      parts[0].pos = [(i % 2 ? -1 : 1) * (14 + (i % 3) * 4), 0, Math.floor(i / 2) * 5 + 7]
+    p.parts.push(...parts)
+    await install(a, p, parts, false)
     return
   }
   if (k === 'photoScene') {
     modal().close()
     s.mode = 'photo'
-    s.tool = 'orbit'
+    s.tool = 'select'
     s.tab = 'camera'
     a.layout()
     return
@@ -266,13 +270,9 @@ export async function sceneAction(a: Studio, k: string, arg: string, idx: number
     if (s.tool === 'arrange') notify('拖动角色或道具摆放，按住 Shift 可临时关闭吸附')
     return
   }
+  if (k === 'sceneSave') return saveSceneDialog(a.p, arg)
   const n = find(a.p, arg)
-  if (!n) throw Error('请在左侧选择一个布景或道具')
-  if (k === 'sceneSave') {
-    const data = modelData(a.p, [n.id])
-    saveFile(modelJSON(a.p, data, n.name), safeName(n.name) + '.mcmodel')
-    return
-  }
+  if (!n) throw Error('请先选择一个布景或道具')
   if (k === 'pieceEdit') {
     modal().close()
     choose(n)

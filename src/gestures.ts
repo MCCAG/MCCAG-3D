@@ -44,7 +44,7 @@ function cropBox(a: Studio, e: PointerEvent) {
     move,
     end: (cancel: boolean) => {
       box.remove()
-      s.tool = 'orbit'
+      s.tool = 'select'
       if (width > 18 && !cancel) {
         const c = a.p.camera
         const x = (2 * (left + width / 2)) / rect.width - 1,
@@ -180,7 +180,7 @@ export function installGestures(a: Studio) {
     )
       return
     end(true)
-    s.tool = s.mode === 'photo' ? 'orbit' : s.mode === 'animate' ? 'rotate' : 'select'
+    s.tool = 'select'
     a.layout()
   })
 }

@@ -102,14 +102,31 @@ export function presetRig(index: number) {
   setView(o, index)
   return o
 }
-export function changePose(p: Project, index: number) {
-  return applyRig(p, presetRig(index), index)
+export function changePose(p: Project, index: number, withView = false) {
+  const rig = presetRig(index)
+  if (withView) return applyRig(p, rig, index)
+  const root = p.parts.find((n) => n.role === 'player')
+  if (root?.locked) throw Error('请先解锁角色')
+  const rotation = root?.rot
+  mountRig(p, rig)
+  if (root && rotation) root.rot = rotation
+  delete p.still
+  p.pose = avatarNames[index]
+  editStyle(p).preset = index
+  return 'full' as const
 }
-export function applyLook(p: Project, index: number): Crop {
+export function posterFields(p: Project) {
+  const { caption, subtitle, captionSize, captionColor, captionX, captionY, banner, bannerColor } =
+    getStyle(p)
+  return { caption, subtitle, captionSize, captionColor, captionX, captionY, banner, bannerColor }
+}
+export function applyLook(p: Project, index: number, styleOnly = false): Crop {
   const [, view, shape, outlineWidth, ornament, filter, top, bottom, bg] = looks[index]
   const { quality } = getStyle(p)
   p.photo = {
     ...newStyle(),
+    ...posterFields(p),
+    onlyHead: styleOnly && getStyle(p).onlyHead,
     shape,
     outlineWidth,
     ornament,
@@ -134,8 +151,8 @@ export function applyLook(p: Project, index: number): Crop {
     p.photo.glow = 38
     p.photo.vignette = 45
   }
-  if (!hasPlayer(p)) return 'full'
-  return changePose(p, view)
+  if (styleOnly || !hasPlayer(p)) return 'full'
+  return changePose(p, view, true)
 }
 export function anglePose(p: Project, index: number): Crop {
   const [, yaw, pitch, roll, crop] = angles[index]

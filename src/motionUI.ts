@@ -7,7 +7,7 @@ import { session as s } from './session.ts'
 import { showDialog, esc, notify, $ } from './ui.ts'
 import { closeShelf } from './localShelf.ts'
 import { capture, syncScene } from './capture.ts'
-import { players } from './groupPhoto.ts'
+import { players } from './people.ts'
 import { mix, motions, follow, openEnds, closeLoop, stretch } from './mixing.ts'
 import { localRange, brushRange } from './pixelDialog.ts'
 
@@ -201,7 +201,7 @@ export function motionDialog(a: Studio, key: string) {
         s.track = camera ? 'camera' : 'parts'
         if (duplicate) s.activeClip = next.clips.length - 1
         s.time = 0
-        s.tool = camera ? 'orbit' : 'rotate'
+        s.tool = 'select'
         s.loop = true
         a.freeView = undefined
       })

@@ -1,3 +1,7 @@
+import { PaintGuide } from './paintGuide.ts'
+import { drawDock } from './dock.ts'
+import { tabs4 } from './photoPanels.ts'
+import { roles } from './project.ts'
 import { attachFaceEdit } from './faceLayer.ts'
 import { nearMount, finishSnap } from './mountInput.ts'
 import { queueThumbs } from './capture.ts'
@@ -8,12 +12,13 @@ import { example, round, clamp } from './project.ts'
 import type { Project, Transform, Part, CameraView, CameraState } from './project.ts'
 import { captureWorkspace, restoreWorkspace, session as s, editingCamera } from './session.ts'
 import type { Track } from './session.ts'
-import { copyView, ensureCamera, putCameraKey, sampleCamera } from './cameraMotion.ts'
+import { setFrame, copyView, ensureCamera, putCameraKey, sampleCamera } from './cameraMotion.ts'
 import { animationPanel } from './cameraPanel.ts'
-import { History, checkProject, getDraft, putDraft, readProject } from './storage.ts'
+import { History, checkProject, forkDraft, getDraft, putDraft, readProject } from './storage.ts'
 import { $, notify, button, esc, ib } from './ui.ts'
-import { header, left, tools, axis, photoPanel, film, thumbnails } from './view.ts'
-import { modelPanel, paintPanel, paintBar, selection, timeline, updateVectors } from './panels.ts'
+import { header, left, tools, axis, photoPanel } from './view.ts'
+import { drawTimeline, updatePlayhead } from './timeline.ts'
+import { modelPanel, paintPanel, selection, updateVectors } from './panels.ts'
 import { Gizmo } from './interaction.ts'
 import { drawAtlas, Brush } from './paint.ts'
 import { drawMap } from './uv.ts'
@@ -25,6 +30,7 @@ export class Studio {
   p: Project = example(defaultSkin)
   history = new History()
   brush = new Brush()
+  guide = new PaintGuide()
   stage: Stage
   gizmo: Gizmo
   pending = 0
@@ -37,6 +43,7 @@ export class Studio {
   lastRatio = 1
   constructor() {
     this.stage = new Stage($<HTMLCanvasElement>('scene'))
+    this.stage.scene.add(this.guide.line)
     this.gizmo = new Gizmo(
       this.stage,
       () => this.begin(),
@@ -47,6 +54,7 @@ export class Studio {
     // Thumbnail renders also update the scene graph. Release the old transform
     // target before replacing its nodes, even when the controls are hidden.
     this.stage.model.beforeRebuild = () => {
+      this.guide.clear()
       this.gizmo.controls.detach()
       this.gizmo.outlines.clear()
       this.gizmo.group.visible = false
@@ -58,8 +66,28 @@ export class Studio {
   // Editing a joint can temporarily orbit away from a keyed shot. This view is
   // never baked into playback, an export or the photography workspace.
   freeView?: CameraView
+  private observers: Partial<Record<'model' | 'paint', CameraView>> = {}
+  resetObservers() {
+    this.observers = {}
+    s.treeQuery = ''
+    s.treeFilter = 'all'
+    s.dock = 'pose'
+    s.sceneLight = true
+    tabs4.bank = -1
+  }
+  fitEditor() {
+    if (s.mode !== 'paint' && s.mode !== 'model') return
+    this.changeCamera((c) => {
+      this.stage.fit()
+      c.x = c.y = 0
+      c.zoom = 100
+    })
+    this.invalidate()
+  }
   get cameraTrack() {
-    return this.clip.camera ?? ensureCamera(this.clip, this.p.camera, this.stage.framing())
+    const track = this.clip.camera ?? ensureCamera(this.clip, this.p.camera, this.stage.framing())
+    if (track.base.camera.frame === '自由') setFrame(track, '16:9')
+    return track
   }
   outputView(time = s.time): CameraView {
     return s.mode === 'animate'
@@ -70,10 +98,28 @@ export class Studio {
     return s.mode === 'animate' ? this.cameraTrack.base.framing : undefined
   }
   get viewport(): CameraView {
+    if (s.mode === 'model' || s.mode === 'paint') {
+      const view = (this.observers[s.mode] ??= copyView(this.outputView()))
+      view.camera.frame = '自由'
+      view.camera.lens = 0
+      return view
+    }
     if (s.mode === 'animate' && !editingCamera() && !s.playing && this.freeView) return this.freeView
     return this.outputView()
   }
   changeCamera(fn: (camera: CameraState) => void) {
+    if (s.mode === 'model' || s.mode === 'paint') {
+      const view = this.viewport,
+        original = this.stage.framing()
+      try {
+        this.stage.useFraming(view.framing)
+        fn(view.camera)
+        view.framing = this.stage.framing()
+      } finally {
+        this.stage.useFraming(original)
+      }
+      return
+    }
     if (s.mode !== 'animate') {
       fn(this.p.camera)
       return
@@ -95,8 +141,15 @@ export class Studio {
     else if (track.keys.length) this.freeView = view
     else track.base = view
   }
-  jump(time: number, track: Track = s.track) {
+  jump(time: number, track: Track = s.track, owner?: string) {
     this.stop()
+    const target = track === 'parts' && owner ? find(this.p, owner) : undefined
+    if (target && (target.id !== s.selected || (target.lamp && (s.tab !== 'light' || s.sceneLight)))) {
+      s.selected = target.id
+      this.seek(time)
+      this.switchTrack('parts', !!target.lamp)
+      return
+    }
     this.seek(time)
     if (s.track !== track) this.switchTrack(track)
     else {
@@ -105,11 +158,13 @@ export class Studio {
       this.persist()
     }
   }
-  switchTrack(track: Track) {
+  switchTrack(track: Track, lamp = false) {
     this.stop()
     this.freeView = undefined
     s.track = track
-    s.tool = track === 'camera' ? 'orbit' : 'rotate'
+    s.tab = lamp ? 'light' : 'camera'
+    if (lamp) s.sceneLight = false
+    s.tool = 'select'
     this.layout()
     this.persist()
   }
@@ -117,7 +172,7 @@ export class Studio {
     this.finish()
     if (s.mode === 'animate') {
       if (editingCamera()) this.props(true)
-      $('bottom').innerHTML = timeline(this.p)
+      drawTimeline(this.p)
       tools(this.p, this.viewport.camera, !!this.freeView)
       this.gizmo.configure(this.p)
       this.invalidate()
@@ -165,7 +220,7 @@ export class Studio {
       this.p = example(defaultSkin)
       this.resetSelection()
       s.mode = 'photo'
-      s.tool = 'orbit'
+      s.tool = 'select'
       await this.stage.load(this.p)
       notify('无法读取旧草稿，已载入示例', true)
     }
@@ -176,8 +231,12 @@ export class Studio {
     if (draft && this.p === draft) notify('已恢复本地草稿 · ' + this.p.name)
   }
   resetSelection() {
+    this.resetObservers()
     this.freeView = undefined
     s.track = 'parts'
+    s.sceneLight = false
+    s.treeFilter = 'all'
+    s.treeQuery = ''
     s.extra.clear()
     s.selected = this.p.parts.find((n) => !n.parent)?.id || ''
     s.texture = this.p.textures[0]?.id || ''
@@ -221,6 +280,7 @@ export class Studio {
     this.saving = 0
     try {
       await putDraft(this.p, captureWorkspace(this.p))
+      this.failedSave = false
     } catch {
       if (!this.failedSave) {
         notify('浏览器无法保存草稿，请用 Ctrl+S 下载工程', true)
@@ -270,11 +330,13 @@ export class Studio {
     this.begin()
     try {
       checkProject(next)
+      if (this.saving || this.failedSave) await this.persistNow()
       await this.stage.load(next)
+      forkDraft(next)
       this.p = next
       this.resetSelection()
       s.mode = mode
-      s.tool = mode === 'model' ? 'select' : 'orbit'
+      s.tool = 'select'
       s.tab = 'camera'
       restoreWorkspace(next, workspace)
       this.finish()
@@ -289,6 +351,10 @@ export class Studio {
     this.freeView = undefined
     const next = this.history.travel(this.p, back)
     if (!next) return
+    if (this.p.identity.projectId !== next.identity.projectId) {
+      if (this.saving) await this.persistNow()
+      this.resetObservers()
+    }
     this.p = next
     await this.stage.load(next)
     this.persist()
@@ -312,9 +378,12 @@ export class Studio {
     if (s.mode === 'photo' && this.p.photo?.onlyHead) model.headOnly(this.p.parts)
   }
   layout() {
+    this.guide.clear()
     if (s.activeClip >= this.p.clips.length) s.activeClip = 0
     s.time = clamp(s.time, 0, this.clip.duration)
-    if (!this.current) s.selected = this.p.parts[0]?.id || ''
+    if (!this.current || (this.current.lamp && (s.mode === 'model' || s.mode === 'paint')))
+      s.selected = this.p.parts.find((n) => !n.lamp)?.id || ''
+    if (this.current?.primitive) s.face = 'south'
     if (s.mode !== 'model') s.extra.clear()
     for (const id of s.extra) if (!find(this.p, id) || id === s.selected) s.extra.delete(id)
     if (!this.p.textures.some((t) => t.id === s.texture)) s.texture = this.p.textures[0]?.id || ''
@@ -323,15 +392,14 @@ export class Studio {
     left(this.p)
     tools(this.p, this.viewport.camera, !!this.freeView)
     this.props(editingCamera() && !!$('properties').querySelector('[data-act="track:camera"].on'))
-    if (s.mode === 'model' || s.mode === 'photo') {
+    if (s.mode === 'photo') {
       this.gizmo.group.visible = false
-      thumbnails(this.p, this.stage)
-      this.syncModel()
-      $('bottom').innerHTML = film(this.p)
-    } else $('bottom').innerHTML = s.mode === 'animate' ? timeline(this.p) : paintBar()
+      drawDock(this.p)
+    } else if (s.mode === 'animate') drawTimeline(this.p)
+    else $('bottom').replaceChildren()
     this.gizmo.configure(this.p)
     this.stage.canvas.style.cursor =
-      s.mode === 'paint' || s.tool === 'region'
+      (s.mode === 'paint' && s.tool !== 'select') || s.tool === 'region'
         ? 'crosshair'
         : s.tool === 'grab' || s.tool === 'arrange'
           ? 'grab'
@@ -403,10 +471,11 @@ export class Studio {
         : {
             ...this.p,
             photo: undefined,
+            world: { ...this.p.world, lighting: false },
             face: s.mode === 'paint' ? undefined : this.p.face,
             camera: { ...camera, lens: 0, zoom: camera.zoom * (s.mode === 'paint' ? 0.94 : 0.87) },
           }
-    const framing = animate ? view.framing : undefined
+    const framing = s.mode !== 'photo' ? view.framing : undefined
     stage.lens(preview.camera, w, h, framing)
     this.gizmo.sync()
     stage.draw(preview, w * ratio, h * ratio, true, stage.canvas, framing, this.lightAnchor)
@@ -425,12 +494,12 @@ export class Studio {
       }
     }
   }
-  select(id: string, fromLeft = false, extend = false) {
+  select(id: string, _fromLeft = false, extend = false) {
     const n = find(this.p, id)
     if (!n) return
-    if (editingCamera()) {
+    if (editingCamera() && s.tab !== 'light') {
       s.track = 'parts'
-      s.tool = 'rotate'
+      s.tool = 'select'
     }
     if (extend && s.mode === 'model' && s.selected) {
       if (s.extra.has(id)) s.extra.delete(id)
@@ -444,18 +513,34 @@ export class Studio {
     }
     s.extra.clear()
     s.selected = n.id
-    if (fromLeft && s.mode === 'photo') {
-      s.mode = 'model'
-      s.tool = n.kind === 'group' ? 'rotate' : 'move'
+    if (s.mode === 'photo' && s.tab === 'avatar' && n.role) {
+      const joint = roles.find((id) => n.role === id || n.role?.startsWith(id + '-'))
+      if (joint) {
+        tabs4.joint = joint
+        tabs4.section = 'joint'
+      }
     }
+    if (n.lamp && (s.mode === 'photo' || s.mode === 'animate')) {
+      s.tab = 'light'
+      s.dock = 'light'
+      s.tool = 'select'
+      s.track = 'parts'
+    }
+    if (s.tab === 'light') s.sceneLight = false
     let a = n.parent
     while (a) {
       s.collapsed.delete(a)
       a = find(this.p, a)?.parent || null
     }
+    if (n.primitive) s.face = 'south'
     if (n.kind === 'cube' && n.faces[s.face]?.texture) s.texture = n.faces[s.face]!.texture!
+    if (!_fromLeft && !n.lamp && (s.treeQuery || s.treeFilter !== 'all')) {
+      s.treeQuery = ''
+      s.treeFilter = 'all'
+    }
     this.layout()
     $('tree').querySelector('.node.on')?.scrollIntoView({ block: 'nearest' })
+    this.persist()
   }
   handle(t: Transform) {
     const n = this.current
@@ -484,8 +569,8 @@ export class Studio {
     this.gizmo.configure(this.p)
     this.finish()
     this.props(true)
-    if (s.mode === 'animate') $('bottom').innerHTML = timeline(this.p)
-    else $('bottom').innerHTML = film(this.p)
+    if (s.mode === 'animate') drawTimeline(this.p)
+    else if (s.mode === 'photo') drawDock(this.p)
     this.invalidate()
   }
   record(n: Part, t: Transform) {
@@ -501,8 +586,7 @@ export class Studio {
     this.invalidate()
     if ($('timecode')) {
       $('timecode').textContent = s.time.toFixed(2) + 's'
-      $('needle').style.left = (s.time / this.clip.duration) * 100 + '%'
-      for (const field of ['time', 'cameraTime']) $<HTMLInputElement>(field).value = String(s.time)
+      updatePlayhead(s.time / this.clip.duration)
     }
     if (editingCamera()) this.updateCameraFields()
     else if (!s.playing) updateVectors(this.active)
@@ -517,7 +601,7 @@ export class Studio {
       if (keepSlider) {
         const play = $('bottom').querySelector('[data-act="play"]')
         if (play) play.outerHTML = ib('play', 'Play', '播放  空格', 'primary')
-      } else $('bottom').innerHTML = timeline(this.p)
+      } else drawTimeline(this.p)
       this.gizmo.configure(this.p)
       this.invalidate()
     }

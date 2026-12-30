@@ -54,7 +54,7 @@ def site() -> None:
 
 def examples() -> None:
     names = ["星翼晴空-四面展示.png", "星翼晴空-半身.png", "星翼晴空-鱼眼.png", "星翼晴空-挥手.gif", "星翼晴空-运镜.gif"]
-    names += ["樱花小径.png", "樱花小径-空镜.png", "樱花小径-透明角色.png", "晴空贴纸.png"]
+    names += ["樱花小径.png", "樱花小径-空镜.png", "樱花小径-透明角色.png", "晴空贴纸.png", "糖果影棚.png"]
     project = RELEASE / "星翼晴空.mccag3d"
     animation = RELEASE / "星翼运镜.mccag3d"
     model = RELEASE / "星翼王冠.mcmodel"
@@ -77,7 +77,7 @@ def examples() -> None:
         "星翼运镜.mccag3d": animation,
         "星翼王冠.bbmodel": RELEASE / "星翼王冠.bbmodel",
     }
-    new_examples = ["樱花小径.mccag3d", "樱花小径.mcmodel", "晴空贴纸.mccag3d"]
+    new_examples = ["樱花小径.mccag3d", "樱花小径.mcmodel", "晴空贴纸.mccag3d", "糖果影棚.mccag3d", "环形灯.mcmodel"]
     for file in new_examples:
         path = RELEASE / file
         doc = json.loads(path.read_text(encoding="utf8"))
@@ -87,6 +87,10 @@ def examples() -> None:
             assert sum("lamp" in part for part in doc["parts"]) == 2
         elif file == "樱花小径.mcmodel":
             assert doc["parts"][0]["setPiece"] == "set" and not doc["textures"]
+        elif file in ("糖果影棚.mccag3d", "环形灯.mcmodel"):
+            assert any(n.get("primitive", {}).get("kind") == "torus" and n.get("emission") == 122 for n in doc["parts"])
+            if file.endswith("mccag3d"):
+                assert any(n.get("lamp", {}).get("kind") == "area" for n in doc["parts"])
         else:
             assert doc["photo"]["shape"] == 1 and doc["face"]["expression"] != "none"
         items[file] = path
@@ -98,6 +102,17 @@ def examples() -> None:
             assert int.from_bytes(head[20:24], "big") == 1080
         assert head.startswith(b"GIF") if name.endswith(".gif") else head.startswith(b"\x89PNG")
     items.update({"成图/" + n: RELEASE / n for n in names})
+    for source, name in [
+        ("demo.mp4", "横版运镜-1080p.mp4"),
+        ("vertical.webm", "竖版运镜-720p.webm"),
+        ("uhd.mp4", "横版运镜-4K.mp4"),
+    ]:
+        video = ROOT / "work" / "video" / source
+        if video.is_file():
+            with video.open("rb") as fh:
+                header = fh.read(12)
+            assert header[4:8] == b"ftyp" if name.endswith(".mp4") else header.startswith(b"\x1a\x45\xdf\xa3")
+            items["视频/" + name] = video
     zip_files(RELEASE / f"{PREFIX}-PC.zip", items)
     print(f"Offline package verified: {len(items)} files")
 

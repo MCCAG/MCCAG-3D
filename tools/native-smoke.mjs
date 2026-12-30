@@ -122,8 +122,8 @@ try {
   stage = '时间线恢复'
   await open(base + '/星翼晴空.mccag3d')
   await click('mode:animate')
-  await click('time:0.45')
   await click('select:ra')
+  await click('time:0.45')
   await click('files')
   const motion = await save('save', '动画进度.mccag3d')
   assert.equal(motion.workspace.time, 0.45)

@@ -58,7 +58,7 @@ test('原站姿势、离线节日分享内容及头像新样式均能形成合�
   assert.equal(lastItem - firstItem + 1, 666)
   assert.ok(expressions.length > 5 && outfits.length >= 20)
   for (let i = 0; i < avatarNames.length; i++) {
-    changePose(p, i)
+    changePose(p, i, true)
     const rig = readRig(poseText(p))
     assert.equal(rig.view, i)
     assert.equal(rig.onlyHead, presetRig(i).onlyHead)

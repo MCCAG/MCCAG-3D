@@ -1,3 +1,6 @@
+import { setPhotoTab, previewLook } from './dock.ts'
+import { locked } from './actions.ts'
+import { lightAction } from './lightPanel.ts'
 import { inspectArms } from './drop.ts'
 import { renderDialog } from './renderDialog.ts'
 import { sceneAction } from './sceneDialog.ts'
@@ -16,74 +19,90 @@ import { $, button, showDialog, notify, icon } from './ui.ts'
 import type { Icon } from './ui.ts'
 import { expressions } from './mccag/index.js'
 import { roles } from './project.ts'
-import {
-  anglePose,
-  angles,
-  applyLook,
-  autoFrame,
-  changePose,
-  hasPlayer,
-  poseText,
-  setLayer,
-} from './avatar.ts'
+import { anglePose, applyLook, autoFrame, changePose, hasPlayer, poseText, setLayer } from './avatar.ts'
 import type { Crop } from './avatar.ts'
 import { editFace, editStyle, newStyle } from './styleData.ts'
-import { galleryTile, tabs4 } from './photoPanels.ts'
-import { queueThumbs } from './capture.ts'
+import { tabs4 } from './photoPanels.ts'
 import { saveFile, safeName } from './storage.ts'
 
 export const close4 = () => $<HTMLDialogElement>('modal').close()
 export function enterPhoto(a: Studio, tab: string) {
   close4()
   s.mode = 'photo'
-  s.tab = tab
-  s.tool = 'orbit'
+  setPhotoTab(tab)
+  s.tool = 'select'
   a.layout()
 }
+const creations: [string, Icon, string, string][] = [
+  ['templates', 'Bookmark', '我的模板', '保存与套用摄影设置'],
+  ['closet', 'Crown', '配件库', '收藏、试戴与导出'],
+  ['bundle', 'Boxes', '套图与批量', '头像、立绘、四面图与动图'],
+  ['group', 'PersonStanding', '多人合影', '添加角色与调整队形'],
+  ['pixel', 'ImagePlus', '像素配件', '将 PNG 变成模型'],
+  ['compare', 'FlipHorizontal2', '前后对比', '在同一机位对比皮肤'],
+  ['moves', 'Clapperboard', '动作组合', '按部件叠加动作'],
+  ['follow', 'Focus', '镜头跟随', '跟随所选部件'],
+  ['scenes', 'Layers', '场景库', '预览布景与道具'],
+  ['poster', 'Image', '海报排版', '标题与落款'],
+  ['burst', 'Camera', '挑角度', '切换构图'],
+  ['avatar', 'WandSparkles', '头像模板', '预览与套用'],
+]
+const recent: string[] = []
+try {
+  const stored = JSON.parse(localStorage.getItem('mccag.recent') || '[]')
+  if (Array.isArray(stored))
+    recent.push(...stored.filter((k) => creations.some(([id]) => id === k)).slice(0, 6))
+} catch {}
+function rememberTool(key: string) {
+  if (key === 'batch') key = 'bundle'
+  if (!creations.some(([id]) => id === key)) return
+  const old = recent.indexOf(key)
+  if (old >= 0) recent.splice(old, 1)
+  recent.unshift(key)
+  recent.splice(6)
+  try {
+    localStorage.setItem('mccag.recent', JSON.stringify(recent))
+  } catch {}
+}
 export function hub(a: Studio) {
-  const cards: [string, Icon, string, string][] = [
-    ['render', 'ImageDown', '渲染图片', '设定尺寸、画面范围和格式'],
-    ['scenes', 'Layers', '场景库', '布置空间、道具和局部灯光'],
-    ['avatar', 'WandSparkles', '头像工坊', '姿势、表情和风格模板'],
-    ['bundle', 'Boxes', '成套出图', '头像、立绘、四面图和动图'],
-    ['templates', 'Bookmark', '我的模板', '保存做法，下次换皮肤复用'],
-    ['batch', 'Layers', '批量交付', '按角色分组，打包下载'],
-    ['pixel', 'ImagePlus', '像素配件', '把透明小图变成可编辑方块'],
-    ['closet', 'Crown', '配件库', '保存、试戴和导出配件'],
-    ['group', 'PersonStanding', '多人合影', '添加角色，自动站位'],
-    ['compare', 'FlipHorizontal2', '改稿对照', '同一镜头同步查看两版皮肤'],
-    ['burst', 'Camera', '多拍几张', '从八个角度挑选构图'],
-    ['poster', 'Image', '海报排版', '加标题、落款和装饰'],
-    ['moves', 'Clapperboard', '动作组合', '按部件叠加动作'],
-    ['follow', 'Focus', '镜头跟随', '跟随部件生成可编辑关键帧'],
-  ]
-  const simple = hasPlayer(a.p)
-    ? cards
-    : cards.filter(([key]) => !['batch', 'moves', 'group', 'compare', 'templates'].includes(key))
-  if (!hasPlayer(a.p)) {
-    const avatar = simple.find((row) => row[0] === 'avatar')!
-    avatar[2] = '风格模板'
-    avatar[3] = '画面色彩、外框和特效'
-  }
+  const player = hasPlayer(a.p)
+  const always = ['templates', 'closet', 'bundle']
+  const extras = {
+    model: ['pixel'],
+    paint: ['compare'],
+    animate: ['moves', 'follow', 'group'],
+    photo: ['group'],
+  }[s.mode]
+  const active = [...always, ...extras]
+  const available = creations.filter(
+    ([key]) => player || !['moves', 'group', 'compare', 'templates'].includes(key),
+  )
+  const shortcuts = recent
+    .filter((k) => !active.includes(k))
+    .map((k) => available.find(([id]) => id === k))
+    .slice(0, 3)
+    .map((t) => (t ? button('x:' + t[0], t[2], t[1], 'outline small') : ''))
+    .join('')
   showDialog(
-    '创作工具',
-    '<div class="hub4">' +
-      simple
-        .map(
-          ([key, ico, name, desc]) =>
-            `<button data-act="x:${key}">${icon(ico, 22)}<span><strong>${name}</strong><small>${desc}</small></span></button>`,
-        )
-        .join('') +
-      '</div>',
+    '创作',
+    `<div class="hub4">${available
+      .filter(([key]) => active.includes(key))
+      .map(
+        ([key, ico, name, desc]) =>
+          `<button data-act="x:${key}">${icon(ico, 22)}<span><strong>${name}</strong><small>${desc}</small></span></button>`,
+      )
+      .join(
+        '',
+      )}</div>${shortcuts ? '<div class="buttons4 space-top"><span class="dim">最近使用</span>' + shortcuts + '</div>' : ''}`,
     true,
   )
 }
 function rigIO(a: Studio) {
   showDialog(
-    'MCCAG 原站姿势',
-    '<p class="dim">导入原站的 3D 自定义参数。替换主角姿势、装扮和布景，保留皮肤。保存完整场景请使用工程文件。</p><input id="poseFile" hidden type="file" accept=".json,.txt">' +
+    '导入 MCCAG 姿势',
+    '<p class="dim">将替换主角姿势、装扮和布景，保留皮肤。</p><input id="poseFile" hidden type="file" accept=".json,.txt">' +
       button('x:rigFile', '打开姿势文件', 'FolderOpen', 'secondary full') +
-      '<textarea id="poseInput" class="text-field space-top" rows="3" maxlength="12000" placeholder="或粘贴原站离线分享内容"></textarea><div class="buttons4 space-top">' +
+      '<textarea id="poseInput" class="text-field space-top" rows="3" maxlength="12000" placeholder="或粘贴 MCCAG 分享内容"></textarea><div class="buttons4 space-top">' +
       button('x:saveRig', '保存兼容姿势', 'Download', 'outline') +
       button('x:importRig', '应用到角色', 'Check', 'primary') +
       '</div>',
@@ -110,13 +129,22 @@ export async function extra(a: Studio, value: string, _anchor?: HTMLElement) {
     const pane = $('properties').querySelector('.propScroll')
     if (pane) pane.scrollTop = y
   }
+  rememberTool(key)
   switch (key) {
+    case 'emissionReset':
+    case 'newLight':
+    case 'lampCopy':
+    case 'lampDelete':
+    case 'lampSelect':
+    case 'lampAim':
+    case 'lampEye':
+      return lightAction(a, key, arg)
     case 'render':
       renderDialog(a)
       return
     case 'scenes':
     case 'makePiece':
-    case 'newLight':
+    case 'applySet':
     case 'arrange':
     case 'floor':
     case 'classify':
@@ -139,7 +167,6 @@ export async function extra(a: Studio, value: string, _anchor?: HTMLElement) {
       return collect(a)
     case 'group':
     case 'guest':
-    case 'groupFit':
     case 'groupRemove':
     case 'layout':
     case 'groupApply':
@@ -190,7 +217,9 @@ export async function extra(a: Studio, value: string, _anchor?: HTMLElement) {
       return
     case 'section':
       tabs4.section = arg
-      a.props()
+      if (arg === 'looks') s.dock = 'look'
+      if (arg === 'views' || arg === 'joint') s.dock = 'pose'
+      a.layout()
       return
     case 'bank':
       tabs4.bank = i
@@ -202,7 +231,8 @@ export async function extra(a: Studio, value: string, _anchor?: HTMLElement) {
       return
     case 'effect':
       tabs4.effect = i
-      a.props()
+      setPhotoTab('fx')
+      a.layout()
       return
     case 'showFx':
     case 'poster':
@@ -223,30 +253,35 @@ export async function extra(a: Studio, value: string, _anchor?: HTMLElement) {
     case 'holidays':
       holidayGallery(a)
       return
-    case 'burst': {
-      showDialog(
-        '多拍几张',
-        '<p class="dim">保留当前姿势和布景，点一张小样应用镜头。</p><div class="sample-grid4 big-grid4">' +
-          angles.map(([name], j) => galleryTile('angle', j, name)).join('') +
-          '</div>',
-        true,
-      )
-      queueThumbs(p, $('modal'))
+    case 'burst':
+      enterPhoto(a, 'camera')
+      $('presetList5').scrollTo({
+        left: 4 * ($('presetList5').firstElementChild?.clientWidth ?? 80) + 32,
+        behavior: 'smooth',
+      })
       return
-    }
-    case 'angle':
     case 'look':
+      previewLook(a, i)
+      return
+    case 'styleLook':
+    case 'fullLook':
+    case 'angle':
     case 'view': {
       close4()
       if (s.mode !== 'photo') {
         s.mode = 'photo'
+        s.tool = 'select'
         s.tab = 'camera'
-        s.tool = 'orbit'
       }
       await redraw(() => {
-        const crop =
-          key === 'angle' ? anglePose(p, i) : key === 'look' ? applyLook(p, i) : changePose(p, i)
-        refit(a, crop)
+        if (
+          (key === 'view' || key === 'fullLook') &&
+          p.parts.some((n) => n.role && n.kind === 'group' && locked(p, n))
+        )
+          throw Error('请先解锁玩家部件')
+        if (key === 'view') changePose(p, i)
+        else if (key === 'styleLook') applyLook(p, i, true)
+        else refit(a, key === 'angle' ? anglePose(p, i) : applyLook(p, i))
       })
       return
     }
@@ -285,6 +320,7 @@ export async function extra(a: Studio, value: string, _anchor?: HTMLElement) {
         editStyle(p)[key] = i
       })
       return
+    case 'resetEdge':
     case 'resetLook':
     case 'resetMask':
     case 'resetTone':
@@ -293,24 +329,33 @@ export async function extra(a: Studio, value: string, _anchor?: HTMLElement) {
         const f = editStyle(p),
           base = newStyle()
         if (key === 'resetLook') {
-          p.photo = { ...base, preset: f.preset, onlyHead: f.onlyHead, quality: f.quality }
+          Object.assign(f, {
+            filter: 0,
+            brightness: 100,
+            contrast: 100,
+            saturation: 100,
+            vignette: 0,
+            ornament: 0,
+          })
           return
         }
         const keys =
-          key === 'resetMask'
-            ? ['shape', 'maskSize', 'maskX', 'maskY', 'border', 'rounding', 'borderColor']
-            : key === 'resetTone'
-              ? ['filter', 'brightness', 'contrast', 'saturation', 'vignette']
-              : [
-                  'caption',
-                  'subtitle',
-                  'captionSize',
-                  'captionX',
-                  'captionY',
-                  'banner',
-                  'captionColor',
-                  'bannerColor',
-                ]
+          key === 'resetEdge'
+            ? ['outlineWidth', 'outlineColor', 'glow', 'glowColor']
+            : key === 'resetMask'
+              ? ['shape', 'maskSize', 'maskX', 'maskY', 'border', 'rounding', 'borderColor']
+              : key === 'resetTone'
+                ? ['filter', 'brightness', 'contrast', 'saturation', 'vignette']
+                : [
+                    'caption',
+                    'subtitle',
+                    'captionSize',
+                    'captionX',
+                    'captionY',
+                    'banner',
+                    'captionColor',
+                    'bannerColor',
+                  ]
         for (const k of keys) Reflect.set(f, k, Reflect.get(base, k))
       })
       return
@@ -328,7 +373,7 @@ export async function extra(a: Studio, value: string, _anchor?: HTMLElement) {
       return
     case 'grab':
     case 'region':
-      s.tool = s.tool === key ? (s.mode === 'photo' ? 'orbit' : 'select') : key
+      s.tool = s.tool === key ? 'select' : key
       if (s.tool === key) notify(key === 'grab' ? '拖动手或脚调整姿势' : '拖一个框放大取景，按 Esc 退出')
       a.layout()
       return

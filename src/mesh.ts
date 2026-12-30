@@ -1,3 +1,7 @@
+import { lightSurface, makeLamp } from './lighting.ts'
+import type { LocalLight } from './lighting.ts'
+import { shapeGeometry, shapeUV } from './shapes.ts'
+import type { BufferGeometry } from 'three'
 import { ExpressionLayer } from './faceLayer.ts'
 import { limbType, articulated, updateBends } from './joints.ts'
 import {
@@ -8,7 +12,6 @@ import {
   Group,
   Mesh,
   MeshLambertMaterial,
-  PointLight,
   NearestFilter,
   SRGBColorSpace,
 } from 'three'
@@ -43,7 +46,19 @@ export function place(group: Group, t: Transform) {
   group.rotation.set(t.rot[0] * rad, t.rot[1] * rad, t.rot[2] * rad, 'ZYX')
   group.scale.set(...t.scale)
 }
-export function setUV(box: BoxGeometry, n: Part, tiles: Map<string, PaintSurface>) {
+export function setUV(box: BufferGeometry, n: Part, tiles: Map<string, PaintSurface>) {
+  if (!(box instanceof BoxGeometry)) {
+    const uv = box.getAttribute('uv'),
+      base = (box.userData.originUV ??= uv.clone())
+    const tx = tiles.get(n.faces.south?.texture || '')
+    if (!tx) return
+    for (let i = 0; i < uv.count; i++) {
+      const [u, v] = shapeUV(base.getX(i), base.getY(i), n)
+      uv.setXY(i, u / tx.meta.w, 1 - v / tx.meta.h)
+    }
+    uv.needsUpdate = true
+    return
+  }
   if (box.parameters.heightSegments > 1) {
     const flat = new BoxGeometry()
     setUV(flat, n, tiles)
@@ -81,7 +96,9 @@ export class Model {
   root = new Group()
   nodes = new Map<string, Group>()
   tiles = new Map<string, PaintSurface>()
-  cubes = new Map<string, Mesh<BoxGeometry, MeshLambertMaterial[]>>()
+  cubes = new Map<string, Mesh<BufferGeometry, MeshLambertMaterial[]>>()
+  lamps = new Map<string, LocalLight>()
+  emissive = new Map<MeshLambertMaterial, number>()
   materials = new Map<string, MeshLambertMaterial>()
   walls: Mesh[] = []
   overlay = new ExpressionLayer()
@@ -115,24 +132,54 @@ export class Model {
     this.build(project.parts)
     return true
   }
-  material(color: string, id?: string, hidden = false, emission = 0) {
+  material(color: string, id?: string, hidden = false, emission = 0, tint?: string) {
     const tile = this.tiles.get(id || '')
     const key =
-      (hidden ? 'hidden' : tile ? 'map:' + id : color) + (emission ? '~' + emission + color : '')
+      (hidden ? 'hidden' : tile ? 'map:' + id : color) +
+      (emission ? '~' + emission + color + (tint || '') : '')
     let mat = this.materials.get(key)
     if (!mat) {
       mat = new MeshLambertMaterial({
         map: tile?.texture || null,
         color: tile ? '#ffffff' : new Color(color),
-        emissive: emission ? new Color(color) : 0x000000,
+        emissive: emission ? new Color(tint ?? (tile ? '#ffffff' : color)) : 0x000000,
+        emissiveMap: emission && tile ? tile.texture : null,
         emissiveIntensity: emission / 100,
         alphaTest: 0.26,
         visible: !hidden,
         side: DoubleSide,
       })
+      lightSurface(mat)
+      if (emission) this.emissive.set(mat, emission / 100)
       this.materials.set(key, mat)
     }
     return mat
+  }
+  // A lighting slider only changes surface properties. Keep the geometry,
+  // skin relief and animation skeleton intact for the duration of a drag.
+  updateEmission(parts: Part[]) {
+    for (const n of parts) {
+      const mesh = this.cubes.get(n.id)
+      if (!mesh) continue
+      mesh.material = faces.map((side) =>
+        this.material(n.color, n.faces[side]?.texture, n.faces[side]?.off, n.emission, n.emissionColor),
+      )
+      for (const wall of mesh.children)
+        if (wall instanceof Mesh && wall.userData.decorative)
+          wall.material = this.material(n.color, 'skin', false, n.emission, n.emissionColor)
+    }
+    const live = new Set(
+      [...this.cubes.values(), ...this.walls].flatMap((mesh) =>
+        Array.isArray(mesh.material) ? mesh.material : [mesh.material],
+      ),
+    )
+    for (const [key, mat] of this.materials) {
+      if (!live.has(mat)) {
+        this.materials.delete(key)
+        this.emissive.delete(mat)
+        mat.dispose()
+      }
+    }
   }
   build(parts: Part[]) {
     this.beforeRebuild?.()
@@ -149,6 +196,8 @@ export class Model {
     for (const obj of this.cubes.values()) obj.geometry.dispose()
     this.root.clear()
     this.materials.clear()
+    this.lamps.clear()
+    this.emissive.clear()
     this.nodes.clear()
     this.cubes.clear()
     let lamps = 0
@@ -160,20 +209,23 @@ export class Model {
       group.visible = !n.hidden
       place(group, n)
       if (n.lamp && lamps++ < 8) {
-        const { color, power, distance } = n.lamp
-        const light = new PointLight(color, power, distance)
-        light.name = '局部灯'
+        const light = makeLamp(n.lamp)
         group.add(light)
+        this.lamps.set(n.id, light)
       }
       if (n.kind === 'cube') {
         const size: V3 = vec((i) => Math.max(0.001, n.size[i] + n.inflate * 2))
-        const box = new BoxGeometry(...size)
+        const box = n.primitive ? shapeGeometry(n) : new BoxGeometry(...size)
         setUV(box, n, this.tiles)
         const materials = faces.map((s) =>
-          this.material(n.color, n.faces[s]?.texture, n.faces[s]?.off, n.emission),
+          this.material(n.color, n.faces[s]?.texture, n.faces[s]?.off, n.emission, n.emissionColor),
         )
-        const jointed = joints.has(n.parent || '') && !!(n.role || n.wear) && n.size[1] >= 6
-        if (!jointed && materials.every((m) => m === materials[0])) {
+        const jointed =
+          box instanceof BoxGeometry &&
+          joints.has(n.parent || '') &&
+          !!(n.role || n.wear) &&
+          n.size[1] >= 6
+        if (!n.primitive && !jointed && materials.every((m) => m === materials[0])) {
           box.clearGroups()
           box.addGroup(0, 36, 0)
         }
@@ -184,10 +236,13 @@ export class Model {
         mesh.position.set(...n.center)
         mesh.castShadow = mesh.receiveShadow = true
         group.add(mesh)
-        if (skin && alpha && n.role?.endsWith('-outer') && n.inflate > 0) {
+        if (box instanceof BoxGeometry && skin && alpha && n.role?.endsWith('-outer') && n.inflate > 0) {
           const geometry = relief(n, box, skin, alpha)
           if (geometry) {
-            const wall = new Mesh(geometry, this.material(n.color, 'skin'))
+            const wall = new Mesh(
+              geometry,
+              this.material(n.color, 'skin', false, n.emission, n.emissionColor),
+            )
             wall.userData.decorative = true
             wall.castShadow = wall.receiveShadow = true
             this.walls.push(wall)

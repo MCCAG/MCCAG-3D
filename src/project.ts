@@ -1,3 +1,4 @@
+import type { VideoSettings } from './videoData.ts'
 import type { RenderSpec } from './renderData.ts'
 import type { Recipe } from './deliveryData.ts'
 import type { PhotoSettings, FaceSettings } from './styleData.ts'
@@ -39,6 +40,33 @@ export interface ModelSource extends ModelIdentity {
   version?: string
   savedAt?: string
 }
+export const shapeNames = {
+  sphere: '球体',
+  cylinder: '圆柱',
+  cone: '圆锥',
+  torus: '圆环',
+  disc: '圆面',
+  plane: '平面',
+  capsule: '胶囊',
+  tube: '空心管',
+} as const
+export type Shape = keyof typeof shapeNames
+export interface Primitive {
+  kind: Shape
+  segments: number
+}
+export const lampNames = { point: '点光源', area: '面光源', spot: '聚光灯', sun: '平行光' } as const
+export type LightKind = keyof typeof lampNames
+export interface Lamp {
+  kind?: LightKind
+  color: string
+  power: number
+  distance: number
+  width?: number
+  height?: number
+  angle?: number
+  softness?: number
+}
 export interface Part extends Transform {
   id: string
   name: string
@@ -58,8 +86,11 @@ export interface Part extends Transform {
   mount?: number
   linked?: boolean
   setPiece?: 'set' | 'prop'
+  figure?: true
   emission?: number
-  lamp?: { color: string; power: number; distance: number }
+  emissionColor?: string
+  primitive?: Primitive
+  lamp?: Lamp
 }
 export interface CameraState {
   kind: 'perspective' | 'ortho'
@@ -74,6 +105,7 @@ export interface CameraState {
   frame: string
 }
 export interface World {
+  lighting?: boolean
   sky: 'sky' | 'clear' | 'gradient' | 'solid' | 'image' | 'rays' | 'pixels' | 'radial'
   angle?: number
   bgScale?: number
@@ -105,6 +137,7 @@ export interface Clip {
   name: string
   duration: number
   tracks: Record<string, Key[]>
+  video?: VideoSettings
   camera?: CameraTrack
   output?: OutputSettings
 }
@@ -150,7 +183,7 @@ export interface Project {
   shots?: Shot[]
   relief?: boolean
   framing?: Framing
-  still?: { id: string; time: number }
+  still?: { id: string; time: number; returnTo?: CameraView }
   parts: Part[]
   textures: Texture[]
   camera: CameraState

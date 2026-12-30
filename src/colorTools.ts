@@ -10,7 +10,7 @@ export const hexOf = (rgb: ArrayLike<number>) =>
 const channels = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16))
 export function colorRegion(p: Project, id: string, textureId: string, width: number, height: number) {
   const texture = p.textures.find((t) => t.id === textureId)
-  if (!texture) throw Error('请先选择纹理')
+  if (!texture) throw Error('请先选择贴图')
   const selected = descendants(p.parts, id)
   const marks = new Uint8Array(width * height)
   for (const n of p.parts) {

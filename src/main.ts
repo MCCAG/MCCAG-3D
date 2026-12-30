@@ -1,3 +1,4 @@
+import { installPickers } from './controls.ts'
 import { installGestures } from './gestures.ts'
 import { watchShift } from './mountInput.ts'
 import { Studio, failure } from './studio.ts'
@@ -18,6 +19,7 @@ window.addEventListener('contextmenu', (e) => e.preventDefault(), { capture: tru
 async function main() {
   restoreAccent()
   const a = new Studio()
+  installPickers()
   await a.start()
   const act = (key: string, el?: HTMLElement) => {
     void command(a, key, el).catch((e) => a.recover(e))
@@ -92,7 +94,7 @@ async function main() {
       }
     }
     if (e.repeat) return
-    const common: Record<string, string> = { '?': 'help', tab: 'focus', f: 'fit' }
+    const common: Record<string, string> = { '?': 'help', tab: 'focus', f: 'fit', v: 'tool:select' }
     const modify: Record<string, string> = {
       v: 'tool:select',
       w: 'tool:move',
@@ -143,6 +145,7 @@ async function main() {
   timelineInput(a)
   const context = installContext(a)
   pointer(a, (files, mount, shift) => smartDrop(a, files, mount, shift), context)
+  $('bottom').addEventListener('preset-change', () => a.layout())
   if (location.hash === '#avatar') act('x:avatar')
   a.stage.canvas.addEventListener('webglcontextrestored', () => {
     a.invalidate()

@@ -1,8 +1,9 @@
+import { validVideo } from './videoData.ts'
 import { validRender, validRatio } from './renderData.ts'
 import { validRecipe } from './deliveryData.ts'
 import { validStyles, mounts, slots } from './styleData.ts'
 import type { Project, CameraState, Framing } from './project.ts'
-import { faces, newIdentity, exportSizes, frameRates } from './project.ts'
+import { uid, faces, newIdentity, exportSizes, frameRates, shapeNames, lampNames } from './project.ts'
 import { credit, encodeFile, headerFor, readHeader, validIdentity, validOrigins } from './provenance.ts'
 import type { Workspace } from './session.ts'
 export const fileLimit = 32 * 1024 * 1024
@@ -110,13 +111,14 @@ export function checkProject(value: unknown): Project {
         num(t.w, 1, 4096) &&
         num(t.h, 1, 4096) &&
         typeof t.src === 'string',
-      '纹理',
+      '贴图',
     )
     const { w, h } = pngSize(t.src)
     pixels += w * h
     check(pixels <= 32 * 1024 * 1024, '贴图总像素数量')
     textures.add(t.id)
   }
+  let meshBudget = 0
   const parents = new Map<string, string | null>()
   for (const n of p.parts) {
     check(
@@ -136,8 +138,35 @@ export function checkProject(value: unknown): Project {
       [n.hidden, n.locked].every((x) => typeof x === 'boolean') && (!n.role || id(n.role)),
       '部件属性',
     )
+    if (n.primitive !== undefined) {
+      const g = n.primitive
+      check(
+        n.kind === 'cube' &&
+          g &&
+          Object.hasOwn(shapeNames, g.kind) &&
+          Number.isInteger(g.segments) &&
+          num(g.segments, 3, 96),
+        '基础形状',
+      )
+      meshBudget += g.segments * g.segments
+      check(meshBudget <= 1600000, '曲面分段过多，请减少分段数')
+    }
+    if (n.lamp) {
+      const l = n.lamp
+      check(
+        n.kind === 'group' &&
+          (l.kind === undefined || Object.hasOwn(lampNames, l.kind)) &&
+          (l.width === undefined || num(l.width, 0.1, 500)) &&
+          (l.height === undefined || num(l.height, 0.1, 500)) &&
+          (l.angle === undefined || num(l.angle, 1, 89)) &&
+          (l.softness === undefined || num(l.softness, 0, 100)),
+        '灯光参数',
+      )
+    }
     check(
-      (n.setPiece === undefined || ['set', 'prop'].includes(n.setPiece)) &&
+      (n.figure === undefined || n.figure === true) &&
+        (n.setPiece === undefined || ['set', 'prop'].includes(n.setPiece)) &&
+        (n.emissionColor === undefined || hex(n.emissionColor)) &&
         (n.emission === undefined || num(n.emission, 0, 250)) &&
         (n.lamp === undefined ||
           (n.lamp && hex(n.lamp.color) && num(n.lamp.power, 0, 4000) && num(n.lamp.distance, 1, 500))),
@@ -197,6 +226,8 @@ export function checkProject(value: unknown): Project {
     num(c.roll, -180, 180) &&
     validRatio(c.frame)
   check(validCamera(c), '镜头')
+  if (p.still?.returnTo)
+    check(validCamera(p.still.returnTo.camera) && validFrame(p.still.returnTo.framing), '定格前机位')
   if (p.shots)
     check(
       Array.isArray(p.shots) &&
@@ -209,6 +240,7 @@ export function checkProject(value: unknown): Project {
   check(
     w &&
       ['sky', 'gradient', 'solid', 'image', 'clear', 'pixels', 'rays', 'radial'].includes(w.sky) &&
+      (w.lighting === undefined || typeof w.lighting === 'boolean') &&
       [w.grid, w.shadow, w.clouds].every((x) => typeof x === 'boolean') &&
       hex(w.top) &&
       hex(w.bottom) &&
@@ -236,6 +268,7 @@ export function checkProject(value: unknown): Project {
     )
     clipIds.add(clip.id)
     checkOutput(clip.output)
+    if (clip.video !== undefined) check(validVideo(clip.video), '视频设置')
     if (clip.camera !== undefined) {
       const track = clip.camera
       check(
@@ -390,21 +423,120 @@ export function openDB() {
     })
   return database
 }
-export async function getDraft(): Promise<(Project & { workspace?: Workspace }) | undefined> {
-  const db = await openDB()
-  return new Promise((resolve, reject) => {
-    const get = db.transaction('draft', 'readonly').objectStore('draft').get('latest')
-    get.onsuccess = () => resolve(get.result)
-    get.onerror = () => reject(get.error)
+
+type Draft = Project & { workspace?: Workspace }
+export interface DraftInfo {
+  key: string
+  name: string
+  updated: number
+  current?: boolean
+}
+const lastKey = 'mccag3d.draft'
+const documentKeys = new Map<string, string>()
+let activeKey = ''
+// Older versions kept a single record. Keep it readable in both versions.
+const draftRecord = (key: string) => (key === 'legacy' ? 'latest' : 'doc-' + key)
+
+// A duplicated tab inherits sessionStorage. Only a reload may resume writing
+// to that slot. Independent tabs and freshly opened files get their own slot.
+function reloadKey() {
+  try {
+    const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+    if (nav?.type === 'reload') return sessionStorage.getItem(lastKey)
+    sessionStorage.removeItem(lastKey)
+    return null
+  } catch {
+    return null
+  }
+}
+function rememberKey(key: string) {
+  activeKey = key
+  try {
+    sessionStorage.setItem(lastKey, key)
+  } catch {}
+}
+function readValue<T>(db: IDBDatabase, key: string) {
+  return new Promise<T | undefined>((resolve, reject) => {
+    const read = db.transaction('draft', 'readonly').objectStore('draft').get(key)
+    read.onsuccess = () => resolve(read.result)
+    read.onerror = () => reject(read.error)
   })
 }
+export async function recentDrafts() {
+  const db = await openDB()
+  return new Promise<DraftInfo[]>((resolve, reject) => {
+    const req = db
+      .transaction('draft', 'readonly')
+      .objectStore('draft')
+      .getAll(IDBKeyRange.bound('info-', 'info-\uffff'))
+    req.onsuccess = () =>
+      resolve(
+        (req.result as DraftInfo[])
+          .map((d) => ({ ...d, current: d.key === activeKey }))
+          .sort((a, b) => b.updated - a.updated),
+      )
+    req.onerror = () => reject(req.error)
+  })
+}
+export async function getDraft(key?: string): Promise<Draft | undefined> {
+  const db = await openDB()
+  if (key) return readValue<Draft>(db, draftRecord(key))
+  const reload = reloadKey()
+  if (reload) {
+    const restored = await readValue<Draft>(db, 'doc-' + reload)
+    if (restored) {
+      documentKeys.set(restored.identity.projectId, reload)
+      rememberKey(reload)
+      return restored
+    }
+  }
+  const latest = (await recentDrafts())[0]
+  if (latest) {
+    activeKey = latest.key
+    return readValue<Draft>(db, draftRecord(latest.key))
+  }
+  const old = await readValue<Draft>(db, 'latest')
+  if (old) {
+    activeKey = 'legacy'
+    // Index only the name. The first edit is written to an independent record.
+    try {
+      const store = db.transaction('draft', 'readwrite').objectStore('draft')
+      store.put({ key: 'legacy', name: old.name, updated: Date.now() }, 'info-legacy')
+    } catch {} // Loading the existing draft must also work when storage is full.
+  }
+  return old
+}
+export function forkDraft(p: Project) {
+  documentKeys.set(p.identity.projectId, uid())
+}
 export async function putDraft(p: Project, workspace: Workspace) {
+  const id = p.identity.projectId
+  if (!documentKeys.has(id)) forkDraft(p)
+  const key = documentKeys.get(id)!
   const db = await openDB()
   return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction('draft', 'readwrite')
+    const tx = db.transaction('draft', 'readwrite'),
+      store = tx.objectStore('draft')
+    tx.oncomplete = () => {
+      rememberKey(key)
+      resolve()
+    }
+    tx.onabort = () => reject(tx.error)
+    tx.onerror = () => reject(tx.error)
+    store.put({ ...p, workspace }, 'doc-' + key)
+    store.put({ key, name: p.name, updated: Date.now() }, 'info-' + key)
+  })
+}
+export async function removeDraft(key: string) {
+  if (!key || key === activeKey) throw Error('请先切换工程')
+  const db = await openDB()
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction('draft', 'readwrite'),
+      store = tx.objectStore('draft')
     tx.oncomplete = () => resolve()
     tx.onabort = () => reject(tx.error)
     tx.onerror = () => reject(tx.error)
-    tx.objectStore('draft').put({ ...p, workspace }, 'latest')
+    store.delete('info-' + key)
+    store.delete(draftRecord(key))
   })
 }

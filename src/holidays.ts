@@ -1,5 +1,5 @@
 import cards from './mccag/holidays.json' with { type: 'json' }
-import { readRig, importLook, autoFrame } from './avatar.ts'
+import { readRig, importLook, autoFrame, posterFields } from './avatar.ts'
 import { prepareGear, changeGear } from './gear.ts'
 import { checkProject, snapshot } from './storage.ts'
 import { syncScene, capture, canvas, tick } from './capture.ts'
@@ -20,8 +20,10 @@ async function original(p: Project, stage: Stage, text: string, holiday = false)
     const traits = await analyzeSkin(skin.src)
     applySkin(p, skin.src, skin.name, { ...traits, slim: !traits.old && o.arms === 'slim' })
   }
+  const textStyle = posterFields(p)
   p.photo = newStyle()
   const crop = importLook(p, o)
+  Object.assign(p.photo, textStyle)
   changeGear(p, o)
   if (holiday) {
     p.world.ground = false
@@ -49,7 +51,7 @@ export async function useOriginal(a: Studio, text: string, holiday = false) {
       a.stage.useFraming(p.framing!)
       for (const n of p.parts) if (n.wear) s.collapsed.add(n.id)
       s.mode = 'photo'
-      s.tool = 'orbit'
+      s.tool = 'select'
       s.tab = 'avatar'
     }, 'load')
   } finally {

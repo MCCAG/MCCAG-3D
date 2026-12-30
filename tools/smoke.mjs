@@ -30,7 +30,7 @@ page.on('request', (r) => {
   if (url.protocol.startsWith('http') && url.origin !== new URL(endpoint).origin)
     errors.push('意外外部请求 ' + url.host)
 })
-page.setDefaultTimeout(12000)
+page.setDefaultTimeout(20000)
 const act = (k) => page.locator(`[data-act="${k}"]`).first()
 const click = async (k) => {
   await act(k).click()
@@ -49,7 +49,8 @@ const shot = async (name) => {
 const buttonVisible = async (key) => act(key).waitFor({ state: 'visible' })
 async function download(key, name) {
   const evt = page.waitForEvent('download', { timeout: 50000 })
-  await click(key)
+  if (key === '#renderSave4') await page.click(key)
+  else await click(key)
   const d = await evt
   const path = resolve(base, name)
   await d.saveAs(path)
@@ -72,10 +73,10 @@ async function open(file) {
 }
 async function png(name, size, transparent = false) {
   await click('export')
-  await page.selectOption('#exportFormat', 'png')
-  await page.selectOption('#exportSize', String(size))
-  await page.locator('#alpha').setChecked(transparent)
-  const out = await download('download', name + '.png')
+  await page.fill('#rw4', String(size))
+  await page.fill('#rh4', String(size))
+  await page.selectOption('#backdrop4', transparent ? 'clear' : 'original')
+  const out = await download('#renderSave4', name + '.png')
   assert.equal(out.subarray(1, 4).toString(), 'PNG')
   assert.equal(Math.max(out.readUInt32BE(16), out.readUInt32BE(20)), size)
   return out
@@ -86,9 +87,10 @@ try {
   await page.waitForSelector('body[data-ready=true]', { timeout: 22000 })
   await page.evaluate(() => document.fonts.ready)
   await shot('01-studio')
-  assert.equal(await page.locator('.pose').count(), 8)
+  assert.equal(await page.locator('#bottom [data-act^="pose:"]').count(), 8)
   phase = '镜头与导出'
   await click('frame:1:1')
+  await click('dock:angle')
   const lens = []
   for (const i of [0, 1, 2, 3]) {
     await click('lens:' + i)
@@ -109,6 +111,7 @@ try {
   await click('palette:0')
   await click('tab:camera')
   phase = '新建、镜像、撤销和重做'
+  await click('mode:model')
   await click('select:head')
   await click('newCube')
   await buttonVisible('mirror')
@@ -121,6 +124,7 @@ try {
   await shot('02-edit')
   phase = '绘制和轴心'
   await click('mode:paint')
+  await click('tool:pen')
   await click('ink:#c72458')
   const atlas = page.locator('#textureCanvas')
   await atlas.click({ position: { x: 55, y: 55 } })
@@ -146,6 +150,7 @@ try {
   await wait(250)
   await click('play')
   await click('time:0.45')
+  await click('freezeOptions')
   await click('freeze')
   await buttonVisible('unfreeze')
   await click('unfreeze')
@@ -153,7 +158,7 @@ try {
   await click('mode:animate')
   phase = 'GIF 动画导出'
   await click('export')
-  await page.selectOption('#exportFormat', 'gif')
+  await click('moreFormat')
   await page.selectOption('#exportSize', '256')
   await page.selectOption('#fps', '8')
   const gif = await download('download', 'wave.gif')

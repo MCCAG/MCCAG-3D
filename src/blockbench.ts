@@ -1,3 +1,4 @@
+import { shapeGeometry, shapeUV } from './shapes.ts'
 /**
  * Read and write the cuboid subset of .bbmodel. Only project data is considered.
  * No paths, plugins, external images, Molang or script strings are executed.
@@ -58,7 +59,7 @@ export function fromBB(
   let missing = 0
   for (const [i, raw] of textures.entries()) {
     const item = record(raw),
-      name = str(item.name, '纹理 ' + (i + 1))
+      name = str(item.name, '贴图 ' + (i + 1))
     let src = str(item.source).startsWith('data:image/png;base64,')
       ? String(item.source)
       : external.get(name.toLowerCase())
@@ -261,6 +262,38 @@ export function toBB(p: Project, solid: (color: string) => Texture) {
         if (n.kind === 'group') {
           groups.push({ ...base, type: 'group', isOpen: true })
           return { uuid: base.uuid, children: collect(n.id, origin, scale) }
+        }
+        if (n.primitive) {
+          // Generic Blockbench models store editable triangles in local coordinates.
+          const g = shapeGeometry(n),
+            pos = g.getAttribute('position'),
+            uv = g.getAttribute('uv')
+          const vertices: Record<string, V3> = {},
+            triangles: Dict = {}
+          const f = n.faces.south
+          let texture = f?.texture ? textures.findIndex((t) => t.id === f.texture) : -1
+          const mapped = texture >= 0
+          if (!mapped) texture = colorIndex(n.color)
+          const vertex = (i: number) => 'v' + i.toString(36)
+          for (let i = 0; i < pos.count; i++)
+            vertices[vertex(i)] = vec((j) => round((n.center[j] + pos.getComponent(i, j)) * scale[j]))
+          for (let i = 0; i < (g.index?.count ?? pos.count); i += 3) {
+            const indices = [0, 1, 2].map((j) => (g.index ? g.index.getX(i + j) : i + j))
+            const coords = Object.fromEntries(
+              indices.map((j) => [
+                vertex(j),
+                (mapped ? shapeUV(uv.getX(j), uv.getY(j), n) : [uv.getX(j), 1 - uv.getY(j)]).map(round),
+              ]),
+            )
+            triangles['f' + (i / 3).toString(36)] = {
+              vertices: indices.map(vertex),
+              uv: coords,
+              texture: f?.off ? null : texture,
+            }
+          }
+          g.dispose()
+          elements.push({ ...base, type: 'mesh', vertices, faces: triangles })
+          return base.uuid
         }
         const surface: Record<string, unknown> = {}
         for (const side of faces) {

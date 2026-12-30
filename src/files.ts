@@ -19,8 +19,7 @@ export async function crownSample(a: Studio) {
   if (!find(a.p, 'head')) throw Error('请先导入玩家皮肤')
   const item = fromBB(JSON.parse(__CROWN__), '星翼王冠.bbmodel')
   await appendModel(a, item, 'head')
-  a.stage.fit()
-  a.stage.remember(a.p)
+  a.fitEditor()
   a.persist()
   a.invalidate()
 }
@@ -40,16 +39,18 @@ export function chooser(mode: InputKind) {
   el.click()
 }
 export function importDialog(a: Studio) {
-  const target =
-    a.current?.kind === 'group' ? a.current : a.p.parts.find((n) => n.id === a.current?.parent)
+  const target = a.current?.lamp
+    ? undefined
+    : a.current?.kind === 'group'
+      ? a.current
+      : a.p.parts.find((n) => n.id === a.current?.parent)
   showDialog(
     '导入模型',
     `<p class="intro">打开 <b>.mccag3d</b> 继续编辑完整工程，或导入 <b>.mcmodel</b> 模型和配件。</p>
  <div class="import-list">
-  ${button('open', '打开为新工程', 'FolderOpen', 'primary full')}
-  ${button('append', '添加到当前场景', 'Boxes', 'secondary full')}
-  ${find(a.p, 'head') ? button('crown', '试戴示例配件 · 星翼王冠', 'Crown', 'outline full') : ''}
+  ${button('append', '加入当前场景', 'Boxes', 'primary full')}
   ${target ? button('attach', '挂到「' + target.name + '」', 'Link', 'outline full') : ''}
+  ${button('open', '打开为新工程', 'FolderOpen', 'outline full')}
  </div>
  <p class="dim">也支持 Blockbench .bbmodel 和基岩版 .geo.json。外部 PNG 可随模型一起拖入。文件只在本地处理。</p>`,
   )
@@ -64,7 +65,7 @@ export function fileAction(a: Studio, action: string) {
 }
 export function addTextureDialog() {
   showDialog(
-    '添加纹理',
+    '添加贴图',
     `<div class="import-list">${button('textureFile', '导入 PNG 贴图', 'FileUp', 'secondary full')}</div>
  <div class="stack">新建透明贴图<select id="textureSize"><option>16</option><option>32</option><option selected>64</option><option>128</option><option>256</option><option>512</option></select></div>
  <div class="row space-top">${button('blankTexture', '新建正方形贴图', 'Plus', 'primary full')}</div>`,
@@ -74,7 +75,7 @@ export function newDialog(a: Studio) {
   showDialog(
     '新建工程',
     `<div class="import-list">${button('newPlayer', '示例玩家', 'PersonStanding', 'secondary full') + button('newModel', '从方块开始', 'Box', 'secondary full') + button('newEmpty', '空白场景', 'File', 'outline full')}</div>
- <p class="dim">新工程将替换当前本地草稿。要保留「${esc(a.p.name)}」，可以先下载完整工程。</p>${button('save', '下载当前工程', 'Save', 'outline full')}`,
+ <p class="dim">「${esc(a.p.name)}」的修改会保留在最近草稿里。</p>${button('save', '下载当前工程', 'Save', 'outline full')}`,
   )
 }
 export async function newProject(a: Studio, action: string) {
@@ -89,14 +90,19 @@ export async function newProject(a: Studio, action: string) {
 }
 export async function appendModel(a: Studio, loaded: Imported, parent: string | null, mount?: number) {
   const { project: b } = loaded
+  const empty = !a.p.parts.length
   if (parent && locked(a.p, find(a.p, parent))) throw Error('请先解锁要挂载的分组')
   if (a.p.textures.length + b.textures.length > 64) throw Error('贴图超过 64 张，请清理当前工程再试')
   const roots = b.parts.filter((n) => !n.parent)
+  const scene = !parent && b.parts.some((n) => n.setPiece || n.lamp)
   const single =
-    roots.length === 1 &&
-    roots[0].kind === 'group' &&
-    (roots[0].pos.every((v) => v === 0) || roots[0].mount !== undefined)
-  const group = single ? roots[0] : node(b.name)
+    scene ||
+    (roots.length === 1 &&
+      roots[0].kind === 'group' &&
+      (roots[0].pos.every((v) => v === 0) || roots[0].mount !== undefined))
+  const group = single
+    ? (roots.find((n) => n.setPiece === 'set') ?? roots.find((n) => !n.lamp) ?? roots[0])
+    : node(b.name)
   if (a.p.parts.length + b.parts.length + (single ? 0 : 1) > 1024)
     throw Error('合并后将超过 1024 个部件，请先拆分模型')
   group.parent = parent
@@ -117,11 +123,14 @@ export async function appendModel(a: Studio, loaded: Imported, parent: string | 
       s.extra.clear()
       if (parent) s.collapsed.delete(parent)
       s.texture = b.textures[0]?.id || s.texture
-      s.mode = 'model'
-      s.tool = 'move'
+      s.treeQuery = ''
+      s.treeFilter = 'all'
+      if (!scene || (s.mode !== 'animate' && s.mode !== 'photo')) s.mode = 'model'
+      s.tool = 'select'
     },
-    parent ? 'load' : 'fit',
+    empty ? 'fit' : 'load',
   )
+  if (!parent) a.fitEditor()
 }
 export async function importUserFiles(a: Studio, files: File[], mode: InputKind = 'open') {
   if (!files.length || a.exporting || a.busy) return
@@ -156,7 +165,7 @@ export async function importUserFiles(a: Studio, files: File[], mode: InputKind 
               data,
               file.name,
               imgs,
-              (w, h) => blankTexture('待替换纹理.png', w, h, '#c4daf5').src,
+              (w, h) => blankTexture('待替换贴图.png', w, h, '#c4daf5').src,
             )
           : fromBB(data, file.name, imgs)
         if (mode === 'append') await appendModel(a, loaded, attachID)
@@ -196,7 +205,7 @@ export async function importUserFiles(a: Studio, files: File[], mode: InputKind 
           }
         }, 'load')
       }
-      message = prev ? '已替换纹理' : '纹理已加入，可在方块属性中选择'
+      message = prev ? '已替换贴图' : '已添加贴图'
     } else {
       const { src } = await imageFile(file, 'skin')
       const traits = await analyzeSkin(src)

@@ -1,7 +1,8 @@
+import { faceAt } from './paintBounds.ts'
 import { clearPins, dropMount } from './mountInput.ts'
 import { clamp, round } from './project.ts'
 import type { CameraState } from './project.ts'
-import { locked, reparent } from './actions.ts'
+import { find, locked, reparent } from './actions.ts'
 import { editingCamera, session as s } from './session.ts'
 import { $, notify } from './ui.ts'
 import { hitTest } from './interaction.ts'
@@ -15,6 +16,7 @@ interface Drag {
   camera: CameraState
   moved: boolean
   right: boolean
+  left: boolean
   op: 'rotate' | 'pan' | 'zoom' | 'paint' | 'atlas'
   alt: boolean
 }
@@ -70,6 +72,15 @@ export function pointer(
           a.brush.last = undefined
           return
         }
+        const first = a.brush.start
+        if (
+          first &&
+          s.paintScope !== 'all' &&
+          (first.id !== hit.n.id || (s.paintScope === 'face' && first.side !== hit.face))
+        ) {
+          a.brush.last = undefined
+          return
+        }
         s.selected = hit.n.id
         s.face = hit.face
         if (!hit.texture) {
@@ -119,17 +130,40 @@ export function pointer(
     finishWheel()
     if (a.gizmo.controls.dragging) return
     e.preventDefault()
+    if (atlas && s.tool === 'select') {
+      const tile = a.stage.model.tiles.get(s.texture)
+      if (!tile) return
+      const r = $('textureCanvas').getBoundingClientRect()
+      const w = tile.canvas.width,
+        h = tile.canvas.height
+      const match = faceAt(
+        a.p,
+        tile.meta,
+        w,
+        h,
+        Math.floor(((e.clientX - r.left) * w) / r.width),
+        Math.floor(((e.clientY - r.top) * h) / r.height),
+        s.selected,
+      )
+      if (match) {
+        s.face = match.side
+        a.select(match.n.id)
+      }
+      return
+    }
     const op: Drag['op'] = atlas
       ? 'atlas'
-      : s.mode === 'paint' && e.button === 1
+      : e.button === 1
         ? 'rotate'
-        : e.button === 2 || e.button === 1 || s.tool === 'pan'
+        : e.button === 2
           ? 'pan'
-          : s.tool === 'zoom'
-            ? 'zoom'
-            : s.mode === 'paint' && !a.space
-              ? 'paint'
-              : 'rotate'
+          : s.tool === 'pan'
+            ? 'pan'
+            : s.tool === 'zoom'
+              ? 'zoom'
+              : s.mode === 'paint' && !a.space && s.tool !== 'select'
+                ? 'paint'
+                : 'rotate'
     drag = {
       id: e.pointerId,
       x: e.clientX,
@@ -138,14 +172,46 @@ export function pointer(
       op,
       moved: false,
       right: e.button === 2,
+      left: e.button === 0,
       alt: e.altKey,
     }
     ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
+    if (a.guide.line.visible) {
+      a.guide.clear()
+      a.invalidate()
+    }
     if (op === 'atlas' || op === 'paint') {
       a.begin()
       stroke(e, atlas)
     } else scene.classList.add('dragging')
   }
+  let hover = 0
+  const clearHover = () => {
+    cancelAnimationFrame(hover)
+    if (s.mode !== 'paint' || drag) return
+    a.guide.clear()
+    drawAtlas(a.p, a.stage)
+    a.invalidate()
+  }
+  scene.addEventListener('pointerleave', clearHover)
+  scene.addEventListener('pointermove', (e) => {
+    if (s.mode !== 'paint' || drag || a.busy || a.exporting) return
+    cancelAnimationFrame(hover)
+    hover = requestAnimationFrame(() => {
+      if (s.mode !== 'paint' || drag || a.busy || a.exporting) return
+      const hit = hitTest(a.stage, a.p, e, e.shiftKey)
+      if (!hit || locked(a.p, hit.n)) {
+        if (a.guide.line.visible) clearHover()
+        return
+      }
+      const previous = a.guide.key
+      a.guide.show(a.stage, hit.n, hit.face)
+      if (previous !== a.guide.key || hit.n.primitive) {
+        drawAtlas(a.p, a.stage, hit.n.id, hit.face)
+        a.invalidate()
+      }
+    })
+  })
   document.addEventListener('pointerdown', down)
   document.addEventListener('pointermove', (e) => {
     if (!drag || e.pointerId !== drag.id || a.exporting || a.busy) return
@@ -199,25 +265,41 @@ export function pointer(
       Math.hypot(e.clientX - last.x, e.clientY - last.y) < 3
     )
       context(e)
-    else if (e.type === 'pointerup' && last.op === 'rotate' && s.mode !== 'paint' && !editingCamera()) {
+    else if (e.type === 'pointerup' && last.left && last.op === 'rotate') {
       const hit = hitTest(a.stage, a.p, e)
       if (hit) {
         s.face = hit.face
-        const id = !last.alt && hit.n.role && hit.n.parent ? hit.n.parent : hit.n.id
-        if (s.mode === 'photo') {
-          s.selected = id
-          left(a.p)
-        } else a.select(id, false, e.ctrlKey || e.metaKey || e.shiftKey)
+        let id = s.mode !== 'paint' && !last.alt && hit.n.role && hit.n.parent ? hit.n.parent : hit.n.id
+        if (!last.alt && s.tab === 'light' && (s.mode === 'photo' || s.mode === 'animate')) {
+          for (let n: typeof hit.n | undefined = hit.n; n; n = find(a.p, n.parent)) {
+            if (n.figure || n.role === 'player' || n.role === 'guest_player') {
+              id = n.id
+              break
+            }
+          }
+        }
+        a.select(id, false, e.ctrlKey || e.metaKey || e.shiftKey)
       }
     }
   }
   document.addEventListener('pointerup', end)
   document.addEventListener('pointercancel', end)
   scene.addEventListener('dblclick', (e) => {
-    if (s.mode === 'paint' || editingCamera() || a.gizmo.controls.dragging) return
+    if (
+      e.button !== 0 ||
+      s.mode === 'paint' ||
+      s.tab === 'light' ||
+      editingCamera() ||
+      a.gizmo.controls.dragging
+    )
+      return
     const hit = hitTest(a.stage, a.p, e)
     if (hit) {
       s.face = hit.face
+      if (s.mode === 'photo') {
+        s.mode = 'model'
+        s.tool = 'move'
+      }
       a.select(hit.n.id, true)
     }
   })

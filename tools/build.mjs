@@ -35,7 +35,9 @@ async function compile() {
   const html = await read('src/index.html')
   const css = (
     await Promise.all(
-      ['style', 'editor', 'dialogs', 'context', 'studio4'].map((name) => read('src/' + name + '.css')),
+      ['style', 'editor', 'dialogs', 'context', 'studio4', 'studio5', 'controls'].map((name) =>
+        read('src/' + name + '.css'),
+      ),
     )
   ).join('\n')
   const name = 'studio-' + token(code) + '.js',

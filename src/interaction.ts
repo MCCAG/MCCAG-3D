@@ -36,8 +36,9 @@ export function hitTest(
     let visible = true
     for (let o: T.Object3D | null = hit.object; o; o = o.parent) if (!o.visible) visible = false
     if (!visible) continue
-    const face =
-      faces[hit.object.userData.jointed ? hit.face!.materialIndex : Math.floor(hit.faceIndex / 2)]
+    const face = n.primitive
+      ? 'south'
+      : faces[hit.object.userData.jointed ? hit.face!.materialIndex : Math.floor(hit.faceIndex / 2)]
     const f = n.faces[face]
     if (f?.off) continue
     const tile = stage.model.tiles.get(f?.texture || '')

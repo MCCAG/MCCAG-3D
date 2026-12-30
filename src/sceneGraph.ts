@@ -23,6 +23,7 @@ export function hideScenery(p: Project) {
 export function replaceSet(p: Project, parts: Part[], keep = false) {
   const active = setRoot(p)
   if (active) {
+    if (locked(p, active)) throw Error('请先解锁当前布景')
     if (keep) active.hidden = true
     else {
       const textures = new Set(p.parts.flatMap((n) => Object.values(n.faces).map((f) => f.texture)))

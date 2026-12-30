@@ -2,7 +2,7 @@ import { editStyle, newStyle, getFace, newFace } from './styleData.ts'
 import { nearestMount } from './accessory.ts'
 import type { Studio } from './studio.ts'
 import type { Part } from './project.ts'
-import { camera, world, uid } from './project.ts'
+import { camera, world, uid, lampNames } from './project.ts'
 import { editingCamera, session as s } from './session.ts'
 import { $, notify } from './ui.ts'
 import type { Icon } from './ui.ts'
@@ -58,13 +58,13 @@ export function installContext(a: Studio) {
       { ...cmd('透明背景', 'Grid2X2', 'sky:clear'), active: w.sky === 'clear' },
       !!w.background && { ...cmd('已导入的图片', 'Image', 'sky:image'), active: w.sky === 'image' },
       cmd('自定义图片', 'ImagePlus', 'background'),
-      cmd('三维场景库', 'Layers', 'x:scenes'),
+      cmd('场景库', 'Layers', 'x:scenes'),
       cmd('像素背景', 'Image', 'x:backgrounds'),
       cmd('放射光芒', 'Sun', 'sky:rays'),
     ])
   }
   const info = (part?: Part) => action('查看模型信息', 'FileBox', () => modelInfo(a.p, part))
-  const center = () => cmd('画面居中', 'Scan', 'fit', 'F')
+  const center = () => cmd('查看全景', 'Scan', 'fit', 'F')
   const angles = () =>
     more(
       '切换视角',
@@ -96,10 +96,10 @@ export function installContext(a: Studio) {
     return [
       cmd('新建工程', 'FilePlus2', 'new'),
       cmd('打开工程或模型', 'FolderOpen', 'open', 'Ctrl+O'),
+      cmd('最近草稿', 'Folder', 'drafts'),
       cmd('名称与署名', 'Pencil', 'rename'),
       cmd('我的模板', 'Bookmark', 'x:templates'),
-      cmd('成套出图', 'Boxes', 'x:bundle'),
-      !!find(a.p, 'player') && cmd('批量交付', 'Layers', 'x:batch'),
+      cmd('套图与批量', 'Boxes', 'x:bundle'),
       'line',
       cmd('保存完整工程', 'Save', 'save', 'Ctrl+S'),
       cmd('导出模型', 'FileBox', 'modelExport'),
@@ -125,6 +125,7 @@ export function installContext(a: Studio) {
       a.layout()
     }
     return [
+      cmd('添加模型', 'Boxes', 'add:root'),
       action('新建方块', 'Box', addRoot('newCube')),
       action('新建分组', 'FolderPlus', addRoot('newGroup')),
       'line',
@@ -138,7 +139,7 @@ export function installContext(a: Studio) {
     const t = a.p.textures.find((t) => t.id === id)
     if (!t)
       return [
-        cmd('新建纹理', 'Plus', 'addTexture'),
+        cmd('新建贴图', 'Plus', 'addTexture'),
         cmd('导入 PNG 贴图', 'ImagePlus', 'textureFile'),
         cmd('导入皮肤', 'Upload', 'skin'),
       ]
@@ -176,17 +177,50 @@ export function installContext(a: Studio) {
       return command(a, key)
     }
   }
+  const newLights = () =>
+    more(
+      '添加光源',
+      'Sun',
+      Object.entries(lampNames).map(([k, name]) => cmd(name, 'Plus', 'x:newLight:' + k)),
+    )
+  function lightingMenu(): List {
+    return [
+      cmd('场景光', 'SunDim', 'ambient'),
+      newLights(),
+      cmd(a.p.world.lighting === false ? '开启灯光' : '关闭灯光', 'Sun', 'lighting5'),
+      cmd('重置场景光', 'RefreshCw', 'resetTab'),
+    ]
+  }
   function partItems(n: Part, face = s.face, fromTree = false): List {
     const p = a.p
     const multi = s.mode === 'model' && !!s.extra.size && (s.selected === n.id || s.extra.has(n.id))
     const free = !locked(p, n)
     const item = (label: string, symbol: Icon, key: string, keys?: string, keep = false) =>
       action(label, symbol, targetCommand(n, key, keep, face), keys)
+    if (n.lamp)
+      return [
+        item('调整灯光', 'Sun', 'x:lampSelect:' + n.id),
+        free && item(n.hidden ? '打开' : '关闭', n.hidden ? 'Eye' : 'EyeOff', 'x:lampEye:' + n.id),
+        free && item('复制灯光', 'Copy', 'x:lampCopy:' + n.id),
+        free && item('删除灯光', 'Trash2', 'x:lampDelete:' + n.id),
+        item(n.locked ? '解锁' : '锁定', n.locked ? 'LockOpen' : 'Lock', 'lock:' + n.id),
+      ]
+    if ((s.mode === 'photo' || s.mode === 'animate') && s.tab === 'light')
+      return [
+        item('调整自发光', 'Sun', 'select:' + n.id),
+        free && item('重置自发光', 'RotateCcw', 'x:emissionReset:' + n.id),
+        item(n.locked ? '解锁' : '锁定', n.locked ? 'LockOpen' : 'Lock', 'lock:' + n.id),
+        'line',
+        newLights(),
+        cmd('场景光', 'SunDim', 'ambient'),
+        info(n),
+      ]
     const edit: List = [
       free &&
         action('重命名部件', 'Pencil', () =>
           namePrompt(a, '重命名部件', n.name, (value) => (n.name = value)),
         ),
+      free && item('形状与人形', 'Boxes', 'add'),
       free && item('添加方块', 'Box', 'newCube', 'N'),
       free && item('添加分组', 'FolderPlus', 'newGroup'),
       free &&
@@ -197,7 +231,7 @@ export function installContext(a: Studio) {
         ),
       free && item('贴到地面', 'Grid3X3', 'x:floor:' + n.id),
       free && item('拖动摆放', 'Move', 'x:arrange'),
-      n.setPiece === 'set' && item('保存布景', 'Download', 'x:sceneSave:' + n.id),
+      n.setPiece === 'set' && item('保存场景', 'Download', 'x:sceneSave:' + n.id),
       !n.role && !n.setPiece && item('收藏为配件', 'Bookmark', 'x:collect'),
       free && n.kind === 'group' && item('挂载模型', 'Link', 'attach'),
       free && n.kind === 'cube' && item('绘制这个面', 'Brush', 'paintFace'),
@@ -271,16 +305,15 @@ export function installContext(a: Studio) {
         lenses.map((lens, i) => cmd(lens.name, lens.symbol, 'lens:' + i)),
       ),
       angles(),
-      cmd('记住当前机位', 'Bookmark', 'shotDialog'),
+      cmd('保存机位', 'Bookmark', 'shotDialog'),
       more('摄影与出图', 'WandSparkles', [
-        cmd('渲染图片', 'ImageDown', 'x:render'),
         cmd('场景库', 'Layers', 'x:scenes'),
-        cmd('头像预设', 'UserRound', 'x:avatar'),
+        cmd('头像模板', 'UserRound', 'x:avatar'),
         cmd('拖框取景', 'Scan', 'x:region'),
-        cmd('多拍几张', 'Camera', 'x:burst'),
+        cmd('挑角度', 'Camera', 'x:burst'),
         !!find(a.p, 'player') && cmd('多人合影', 'PersonStanding', 'x:group'),
         cmd('排版海报', 'Image', 'x:poster'),
-        cmd('成套出图', 'Boxes', 'x:bundle'),
+        cmd('套图与批量', 'Boxes', 'x:bundle'),
         cmd('存为我的模板', 'Bookmark', 'x:saveTemplate'),
       ]),
       'line',
@@ -291,6 +324,16 @@ export function installContext(a: Studio) {
     ]
   }
   function propertyItems(el: HTMLElement): List {
+    if ((s.mode === 'animate' || s.mode === 'photo') && s.tab === 'light') {
+      if (a.current && !s.sceneLight) return partItems(a.current)
+      return [
+        ...lightingMenu(),
+        'line',
+        ...['柔和日光', '金色傍晚', '月光', '平光'].map((label, i) =>
+          cmd(label, 'SunDim', 'light:' + i),
+        ),
+      ]
+    }
     const vector = el.closest('.vector')?.querySelector<HTMLButtonElement>('[data-act^="zero:"]')
     if (vector && a.current)
       return [
@@ -306,10 +349,11 @@ export function installContext(a: Studio) {
       const saved = a.p.shots![idx]
       return [
         cmd('切换到此机位', 'Camera', 'shot:' + idx),
+        cmd('用当前构图更新', 'RefreshCw', 'updateShot:' + idx),
         action('重命名机位', 'Pencil', () =>
           namePrompt(a, '重命名机位', saved.name, (name) => (saved.name = name), 24),
         ),
-        cmd('记住当前机位', 'Bookmark', 'shotDialog'),
+        cmd('保存机位', 'Bookmark', 'shotDialog'),
         'line',
         { ...cmd('删除机位', 'Trash2', 'removeShot:' + idx), danger: true },
       ]
@@ -347,10 +391,10 @@ export function installContext(a: Studio) {
             !!sample && cmd('套用这个预设', 'WandSparkles', sample),
             cmd('调整表情', 'UserRound', 'x:facePanel'),
             cmd('拖动手脚摆姿势', 'Hand', 'x:grab'),
-            cmd('还原原表情', 'RotateCcw', 'x:resetFace'),
-            cmd('多拍几张', 'Camera', 'x:burst'),
-            cmd('导入或保存原站姿势', 'FolderOpen', 'x:rigIO'),
-            cmd('成套出图', 'Boxes', 'x:bundle'),
+            cmd('恢复原表情', 'RotateCcw', 'x:resetFace'),
+            cmd('挑角度', 'Camera', 'x:burst'),
+            cmd('MCCAG 姿势', 'FolderOpen', 'x:rigIO'),
+            cmd('套图与批量', 'Boxes', 'x:bundle'),
           ]
         if (s.tab === 'fx')
           return [
@@ -359,14 +403,14 @@ export function installContext(a: Studio) {
             cmd('还原选区', 'RotateCcw', 'x:resetMask'),
             cmd('还原调色', 'Palette', 'x:resetTone'),
             cmd('清空海报', 'Image', 'x:resetPoster'),
-            cmd('清除全部特效', 'RefreshCw', 'x:resetLook'),
+            cmd('重置轮廓', 'RefreshCw', 'x:resetEdge'),
             cmd('导出作品', 'Download', 'export'),
           ]
         return [
           cmd('更换套装', 'Crown', 'x:ward:suit'),
           cmd('做像素配件', 'ImagePlus', 'x:pixel'),
           cmd('我的配件库', 'Boxes', 'x:closet'),
-          cmd('卸下内置装扮', 'RotateCcw', 'x:ward:reset'),
+          cmd('卸下装备并清空双手', 'RotateCcw', 'x:ward:reset'),
           cmd('添加合影角色', 'PersonStanding', 'x:guest'),
         ]
       }
@@ -378,7 +422,7 @@ export function installContext(a: Studio) {
             ? ['柔和日光', '金色傍晚', '月光', '平光'].map((label, i) =>
                 cmd(label, 'SunDim', 'light:' + i),
               )
-            : [center(), angles(), cmd('记住当前机位', 'Bookmark', 'shotDialog')]
+            : [center(), angles(), cmd('保存机位', 'Bookmark', 'shotDialog')]
       return [
         !!range &&
           action('重置' + (range.querySelector('label')?.textContent || '此项'), 'RotateCcw', reset),
@@ -454,26 +498,41 @@ export function installContext(a: Studio) {
         ),
         cmd('创作工具', 'WandSparkles', 'x:hub'),
         cmd('我的模板', 'Bookmark', 'x:templates'),
-        cmd('工作室指南', 'CircleHelp', 'help'),
+        cmd('快捷键', 'CircleHelp', 'help'),
       ])
-    const n = find(a.p, el.closest<HTMLElement>('[data-node]')?.dataset.node)
+    const n = find(
+      a.p,
+      el.closest<HTMLElement>('[data-node]')?.dataset.node ??
+        el.closest<HTMLElement>('[data-light-id]')?.dataset.lightId,
+    )
     if (n) return launch(n.name, partItems(n, s.face, true))
+    if (el.closest('.lightList5')) return launch('打光', lightingMenu())
     if (el.closest('.models')) return launch('场景', treeItems())
     if (el.closest('.textures')) {
       const id = el.closest<HTMLElement>('.tex')?.dataset.act?.split(':')[1]
-      return launch(a.p.textures.find((t) => t.id === id)?.name || '纹理', textureItems(id))
+      return launch(a.p.textures.find((t) => t.id === id)?.name || '贴图', textureItems(id))
     }
     if (el.id === 'textureCanvas') {
       const r = el.getBoundingClientRect()
       return launch(
-        '纹理画布',
+        '贴图画布',
         paintItems(a, colorAt(a, s.texture, (x - r.left) / r.width, (y - r.top) / r.height)),
       )
     }
     if (el.closest('#properties'))
       return launch(el.closest('section')?.querySelector('h2')?.textContent || '属性', propertyItems(el))
     if (el.closest('#bottom')) {
-      const pose = el.closest<HTMLElement>('.pose')
+      const tile = el.closest<HTMLElement>('.thumb4')
+      if (tile && !tile.dataset.act?.startsWith('pose:') && !tile.dataset.act?.startsWith('x:view:')) {
+        const key = tile.dataset.act!
+        return launch(tile.title || tile.innerText, [
+          cmd(key.startsWith('x:look:') ? '预览头像模板' : '应用此预设', 'WandSparkles', key),
+          cmd('保存机位', 'Bookmark', 'shotDialog'),
+          cmd('存为模板', 'Save', 'x:saveTemplate'),
+          cmd('导出图片', 'ImageDown', 'export'),
+        ])
+      }
+      const pose = tile
       if (pose)
         return launch(pose.title, [
           cmd('套用姿势', 'PersonStanding', pose.dataset.act!),
@@ -486,8 +545,9 @@ export function installContext(a: Studio) {
       if (s.mode === 'animate') {
         if (el.closest('.timeline')) {
           const track = el.closest<HTMLElement>('[data-track]')?.dataset.track
-          const time = el.closest('.lane-label') ? s.time : timelineTime(a, el, x)
-          a.jump(time, track === 'camera' || track === 'parts' ? track : s.track)
+          const time = el.closest('.track-name5') ? s.time : timelineTime(a, el, x)
+          const owner = el.closest<HTMLElement>('[data-owner]')?.dataset.owner
+          a.jump(time, track === 'camera' || track === 'parts' ? track : s.track, owner)
           if (editingCamera()) return launch('镜头 · ' + time.toFixed(2) + ' 秒', cameraItems(a))
           return launch(
             (a.current?.name || a.clip.name) + ' · ' + time.toFixed(2) + ' 秒',
@@ -500,8 +560,10 @@ export function installContext(a: Studio) {
           cmd('生成挥手动画', 'WandSparkles', 'wave'),
           cmd('组合动作', 'Layers', 'x:moves'),
           cmd('循环与变速', 'RotateCw', 'x:loopFix'),
-          cmd('定格拍摄', 'Camera', 'freeze'),
-          cmd('导出动画', 'Download', 'export'),
+          cmd('按此帧拍摄', 'Camera', 'freeze'),
+          cmd('只取姿势', 'PersonStanding', 'poseOnly'),
+          cmd('导出视频', 'Clapperboard', 'video'),
+          cmd('导出 GIF', 'Download', 'moreFormat'),
         ])
       }
       if (s.mode === 'paint') return launch('绘制工具', paintItems(a))
@@ -509,10 +571,21 @@ export function installContext(a: Studio) {
     if (el.closest('#viewport')) {
       const hit = el === scene ? hitTest(a.stage, a.p, { clientX: x, clientY: y }) : undefined
       const joint = hit?.n.role && hit.n.parent ? find(a.p, hit.n.parent) : hit?.n
+      if ((s.mode === 'photo' || s.mode === 'animate') && s.tab === 'light') {
+        if (!hit) return launch('打光', [...lightingMenu(), 'line', center(), angles()])
+        let source = hit.n
+        for (let n: Part | undefined = source; n; n = find(a.p, n.parent))
+          if (n.figure || n.role === 'player' || n.role === 'guest_player') {
+            source = n
+            break
+          }
+        return launch(source.name, partItems(source, hit.face))
+      }
       if (s.mode === 'photo') return launch(joint?.name || '摄影', photography(joint))
       if (s.mode === 'model') {
         if (hit) return launch(hit.n.name, partItems(hit.n, hit.face))
         return launch('建模', [
+          cmd('添加模型', 'Boxes', 'add:root'),
           action('新建方块', 'Box', addRoot('newCube')),
           action('新建分组', 'FolderPlus', addRoot('newGroup')),
           ...imports(),

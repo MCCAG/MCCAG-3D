@@ -82,17 +82,8 @@ function gallery(b: Builder) {
     b.box('悬浮糖块', '#ffe1ed', [s * 29, 23, 0], [7, 7, 7], [35, 35, s * 20])
     b.lamp('补色光', s > 0 ? '#8decff' : '#ff8ec3', [s * 25, 14, -12], 730, 55)
   }
-  for (let j = 0; j < 28; j++) {
-    const theta = (j * 2 * Math.PI) / 28
-    b.box(
-      '环形灯',
-      '#fff2fb',
-      [Math.cos(theta) * 24, 25 + 24 * Math.sin(theta), -23],
-      [1.9, 5.6, 1.8],
-      [0, 0, (j * 360) / 28],
-      135,
-    )
-  }
+  const ring = b.box('环形灯', '#fff2fb', [0, 25, -23], [50, 50, 2], [0, 0, 0], 135)
+  ring.primitive = { kind: 'torus', segments: 96 }
 }
 function bookRoom(b: Builder) {
   b.group('木地板', [0, 0, 0], 0, (g) => {
@@ -295,7 +286,7 @@ export const sets: SetInfo[] = [
       intensity: 84,
       ambient: 95,
     },
-    view: [-7, 12, 42, 18],
+    view: [-7, 10, 46, 21],
   },
   {
     name: '午后书房',

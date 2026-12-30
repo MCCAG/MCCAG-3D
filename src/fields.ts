@@ -1,3 +1,8 @@
+import { drawDock } from './dock.ts'
+import { videoChange } from './videoPanel.ts'
+import { emittingParts } from './lightPanel.ts'
+import { updateLamp } from './lighting.ts'
+import { defaultSizes } from './shapes.ts'
 import { updateHeld, worn } from './gear.ts'
 import { mountRig, rigOf } from './avatar.ts'
 import { roles } from './project.ts'
@@ -8,8 +13,8 @@ import { clamp, round, zero } from './project.ts'
 import type { V3, World, CameraState } from './project.ts'
 import type { Studio } from './studio.ts'
 import { $, notify } from './ui.ts'
-import { timeline } from './panels.ts'
-import { left, tools, film } from './view.ts'
+import { drawTimeline } from './timeline.ts'
+import { left, tools } from './view.ts'
 
 type Numeric = 'pos' | 'rot' | 'scale' | 'size' | 'center'
 export const axes = ['pos', 'rot', 'scale', 'size', 'center'] as const
@@ -19,7 +24,7 @@ function setKey<T extends object>(target: T, key: keyof T, value: unknown) {
 export function resetVector(a: Studio, k: Numeric) {
   const n = a.editable,
     t = a.active!
-  if (k === 'size') n.size = [4, 4, 4]
+  if (k === 'size') n.size = n.primitive ? [...defaultSizes[n.primitive.kind]] : [4, 4, 4]
   else if (k === 'center') n.center = zero()
   else {
     const defaults = defaultTransform(n)
@@ -53,7 +58,7 @@ export function setField(a: Studio, el: HTMLInputElement | HTMLSelectElement, fi
       : type === 'number' || type === 'range'
         ? num
         : value
-  if (type === 'range' || type === 'number') {
+  if ((type === 'range' || type === 'number') && key !== 'time' && key !== 'cameraTime') {
     for (const input of document.querySelectorAll<HTMLInputElement>(`[data-field="${key}"]`)) {
       if (input !== el || finish) input.value = String(num)
       if (input.type === 'range')
@@ -64,6 +69,7 @@ export function setField(a: Studio, el: HTMLInputElement | HTMLSelectElement, fi
     }
   }
   if (type === 'color' && el.nextElementSibling) el.nextElementSibling.textContent = value.toUpperCase()
+  if (key.startsWith('video.')) return videoChange(a, key.slice(6), value)
   switch (key) {
     case 'guides':
       s.guides = !!fieldValue
@@ -103,7 +109,11 @@ export function setField(a: Studio, el: HTMLInputElement | HTMLSelectElement, fi
       if (!finish) a.seek(num)
       else {
         el.blur()
-        a.jump(num, key === 'time' ? 'parts' : 'camera')
+        a.jump(
+          num,
+          key === 'time' ? 'parts' : 'camera',
+          el.closest<HTMLElement>('[data-owner]')?.dataset.owner,
+        )
       }
       return
     }
@@ -188,20 +198,43 @@ export function setField(a: Studio, el: HTMLInputElement | HTMLSelectElement, fi
       n.name = value.trim() || '未命名部件'
       left(p)
       refresh = true
+    } else if (group === 'shape' && n.primitive) {
+      if (k === 'segments') n.primitive.segments = Math.round(num)
+      if (k === 'radius') {
+        n.size[0] = n.size[1] = round(2 * num)
+        n.size[2] = Math.min(n.size[2], round(0.98 * num))
+      }
+      if (k === 'tube') n.size[2] = num
+      refresh = build = true
     } else if (group === 'lamp' && n.lamp) {
       if (k === 'color') n.lamp.color = value
-      else if (k === 'power' || k === 'distance') n.lamp[k] = num
-      const light = a.stage.model.nodes.get(n.id)?.getObjectByName('局部灯')
-      if (light && 'intensity' in light) {
-        const point = light as import('three').PointLight
-        point.color.set(n.lamp.color)
-        point.intensity = n.lamp.power
-        point.distance = n.lamp.distance
+      else if (
+        k === 'power' ||
+        k === 'distance' ||
+        k === 'width' ||
+        k === 'height' ||
+        k === 'angle' ||
+        k === 'softness'
+      )
+        n.lamp[k] = num
+      const light = a.stage.model.lamps.get(n.id)
+      if (light) updateLamp(light, n.lamp)
+      if (finish && k === 'color') {
+        refresh = true
+        left(p)
       }
     } else if (group === 'n') {
-      if (k === 'emission') {
-        n.emission = num
-        build = true
+      if (k === 'emission' || k === 'tint' || k === 'emissionColor') {
+        const parts = emittingParts(p, n)
+        for (const target of parts) {
+          if (k === 'emission') target.emission = num
+          else if (k === 'emissionColor') target.emissionColor = value
+          else if (fieldValue) target.emissionColor = target.emissionColor ?? '#ffffff'
+          else delete target.emissionColor
+        }
+        a.stage.model.updateEmission(parts)
+        if (finish) left(p)
+        refresh = true
       } else if (k === 'inflate' || k === 'color') {
         if (k === 'inflate') n.inflate = num
         else n.color = value
@@ -225,6 +258,10 @@ export function setField(a: Studio, el: HTMLInputElement | HTMLSelectElement, fi
     } else if (key === 'faceTexture' || group === 'uv' || key === 'faceVisible') {
       const face = (n.faces[s.face] ??= { uv: [0, 0, n.size[0], n.size[1]] })
       if (key === 'faceTexture') {
+        if (n.primitive && value && !face.texture) {
+          const tx = p.textures.find((t) => t.id === value)!
+          face.uv = [0, 0, tx.w, tx.h]
+        }
         face.texture = value || undefined
         if (value) s.texture = value
       } else if (key === 'faceVisible') face.off = !fieldValue
@@ -242,7 +279,7 @@ export function setField(a: Studio, el: HTMLInputElement | HTMLSelectElement, fi
   if (finish) {
     a.finish()
     if (refresh) a.props(true)
-    if (s.mode === 'animate') $('bottom').innerHTML = timeline(p)
-    if (s.mode === 'model' || s.mode === 'photo') $('bottom').innerHTML = film(p)
+    if (s.mode === 'animate') drawTimeline(p)
+    if (s.mode === 'photo') drawDock(p)
   }
 }

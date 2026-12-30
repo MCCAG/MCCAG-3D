@@ -1,0 +1,218 @@
+/* The picker and form controls share the workbench theme tokens. */
+body select,
+#videoSpec5 select,
+#dockHead5 select {
+  appearance: none;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background-color: var(--panel);
+  color: var(--ink);
+  background-image:
+    linear-gradient(45deg, transparent 49%, var(--muted) 51%, var(--muted) 69%, transparent 71%),
+    linear-gradient(135deg, transparent 29%, var(--muted) 31%, var(--muted) 49%, transparent 51%);
+  background-repeat: no-repeat;
+  background-size: 5px 5px;
+  background-position:
+    calc(100% - 13px) center,
+    calc(100% - 8px) center;
+  padding-inline: 9px 25px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition:
+    border-color 0.14s,
+    background-color 0.14s;
+}
+#videoSpec5 select {
+  background-color: var(--surface);
+  height: 25px;
+  font-size: 12px;
+  padding-left: 6px;
+}
+body select:hover,
+#videoSpec5 select:hover,
+#dockHead5 select:hover,
+body select[aria-expanded='true'] {
+  border-color: var(--blue);
+  background-color: var(--tint);
+  color: var(--strong);
+}
+body select:focus-visible,
+input:is([type='checkbox'], [type='radio']):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+body select:disabled,
+body input:disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+#picker5 {
+  position: fixed;
+  z-index: 1000;
+  width: max-content;
+  max-width: min(380px, 94vw);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow:
+    0 12px 32px #14274330,
+    0 2px 8px #14274310;
+  color: var(--text);
+  border-radius: 11px;
+  font-size: 13px;
+  line-height: 1.4;
+  scrollbar-width: thin;
+}
+#picker5 [role='option'] {
+  position: relative;
+  padding: 8px 27px 8px 10px;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  max-width: 100%;
+  border-radius: 7px;
+}
+#picker5 [role='option'][aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+#picker5 [role='option'][aria-selected='true'] {
+  color: var(--strong);
+  font-weight: 600;
+}
+#picker5 [role='option'][aria-selected='true']::after {
+  content: '';
+  width: 5px;
+  height: 10px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  position: absolute;
+  right: 12px;
+  top: 10px;
+}
+#picker5 .current5,
+#picker5 [role='option'][aria-disabled='false']:hover {
+  background: var(--tint);
+  color: var(--strong);
+}
+#picker5:has([role='option']:hover) .current5:not(:hover) {
+  background: transparent;
+}
+body input[type='radio'],
+body input[type='checkbox']:not(.toggle input) {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 0 5px 0 0;
+  padding: 0;
+  display: inline-grid;
+  place-content: center;
+  vertical-align: -3px;
+  flex: none;
+  border-radius: 5px;
+  border: 1.5px solid var(--dim);
+  background: var(--surface);
+  cursor: pointer;
+  transition:
+    background 0.14s,
+    border-color 0.14s;
+}
+body input[type='radio'] {
+  border-radius: 50%;
+}
+body input:is([type='radio'], [type='checkbox']):not(.toggle input):hover {
+  border-color: var(--blue);
+}
+body input:is([type='radio'], [type='checkbox']):not(.toggle input):checked {
+  background: var(--blue);
+  border-color: var(--blue);
+}
+body input[type='checkbox']:not(.toggle input):checked:before {
+  content: '';
+  display: block;
+  width: 5px;
+  height: 9px;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+body input[type='checkbox']:not(.toggle input):indeterminate:before {
+  content: '';
+  width: 8px;
+  height: 2px;
+  background: var(--strong);
+  border-radius: 1px;
+}
+body input[type='radio']:checked:before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: white;
+  border-radius: 50%;
+}
+body input[type='number'] {
+  appearance: textfield;
+}
+body input[type='range'] {
+  --v: 0%;
+}
+body input[type='range']:not([data-field])::-webkit-slider-runnable-track {
+  background: var(--track);
+}
+body input[type='range']:not([data-field])::-moz-range-track {
+  background: var(--track);
+}
+.paintScope5 {
+  margin-top: 12px;
+}
+.recentInk5 {
+  display: flex;
+  gap: 5px;
+  color: var(--muted);
+  margin-top: 10px;
+  align-items: center;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.recentInk5 button {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+}
+body:has(.paintTool5) #tools {
+  width: max-content;
+}
+@container (max-width:680px) {
+  #tools .paintTool5 {
+    padding: 0 4px;
+    gap: 2px;
+    font-size: 11px;
+  }
+  #tools .paintTool5 svg {
+    width: 14px;
+  }
+  #videoSpec5 select,
+  #dockHead5 select {
+    font-size: 11px;
+    padding-inline: 5px 23px;
+  }
+}
+@container (max-width:520px) {
+  #tools .paintTool5 span {
+    display: none;
+  }
+  #tools .paintTool5 {
+    width: 28px;
+  }
+  #videoSpec5 button svg {
+    display: none;
+  }
+}

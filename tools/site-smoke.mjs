@@ -34,10 +34,11 @@ try {
   process.env.MCCAG_TEST_URL = 'http://127.0.0.1:' + server.address().port + '/'
   const sceneOnly = process.argv.includes('--scene')
   if (!sceneOnly) {
+    await import('./context-smoke.mjs')
+    await import('./studio-smoke.mjs')
     await import('./smoke.mjs')
     await import('./camera-smoke.mjs')
     await import('./native-smoke.mjs')
-    await import('./context-smoke.mjs')
   }
   await import('./creation-smoke.mjs')
   assert.ok(served.has('index.html'))

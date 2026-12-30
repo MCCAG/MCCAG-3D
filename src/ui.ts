@@ -246,3 +246,17 @@ export function popMenu(anchor: HTMLElement, content: string) {
       ? Math.max(8, rect.top - menu.offsetHeight - 6)
       : rect.bottom + 6) + 'px'
 }
+
+// A pending resize event can arrive after a popup has been positioned using
+// the new dimensions. Dismiss only when its own viewport actually changes.
+export function watchPopupViewport(close: () => void) {
+  let width = 0,
+    height = 0
+  window.addEventListener('resize', () => {
+    if (innerWidth !== width || innerHeight !== height) close()
+  })
+  return () => {
+    width = innerWidth
+    height = innerHeight
+  }
+}

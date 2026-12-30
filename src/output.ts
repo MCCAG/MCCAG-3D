@@ -1,3 +1,4 @@
+import { cancelVideo } from './videoPanel.ts'
 import { drawSheet } from './sheet.ts'
 import { exportSizes, frameRates } from './project.ts'
 import type { OutputSettings } from './project.ts'
@@ -24,14 +25,14 @@ export function saveProject(a: Studio, bb = false) {
   notify(
     bb
       ? a.p.clips.some((c) => c.camera?.keys.length)
-        ? '已导出方块工程，镜头动画请用 .mccag3d 保存'
-        : '已导出 Blockbench 方块工程'
+        ? '已导出模型，镜头动画请用 .mccag3d 保存'
+        : '已导出 Blockbench 模型'
       : '已保存完整工程',
   )
 }
 export async function saveTexture(a: Studio) {
   const tile = a.stage.model.tiles.get(s.texture)
-  if (!tile) throw Error('请先选择纹理')
+  if (!tile) throw Error('请先选择贴图')
   saveFile(await png(tile.canvas), safeName(tile.meta.name.replace(/\.png$/i, '')) + '.png')
 }
 export function png(canvas: HTMLCanvasElement) {
@@ -41,7 +42,7 @@ export function png(canvas: HTMLCanvasElement) {
 }
 function dimensions(a: Studio) {
   const size = +$<HTMLSelectElement>('exportSize').value
-  if ($<HTMLSelectElement>('exportFormat').value === 'sheet')
+  if ($<HTMLInputElement>('exportFormat').value === 'sheet')
     return { w: size, h: Math.round(size * 0.4) }
   const frame = a.outputView().camera.frame
   const aspect =
@@ -58,9 +59,9 @@ function dimensions(a: Studio) {
 }
 function updateExport(a: Studio) {
   const { w, h } = dimensions(a)
-  const gif = $<HTMLSelectElement>('exportFormat').value === 'gif'
+  const gif = $<HTMLInputElement>('exportFormat').value === 'gif'
   $('resolution').textContent = `${w} × ${h} px`
-  const sheet = $<HTMLSelectElement>('exportFormat').value === 'sheet'
+  const sheet = $<HTMLInputElement>('exportFormat').value === 'sheet'
   $('fpsBox').hidden = !gif
   $('standBox').hidden = !sheet || !a.p.parts.some((n) => n.role === 'player')
   $('ratioLabel').textContent = sheet ? '5:2' : a.outputView().camera.frame
@@ -76,13 +77,12 @@ export function exportDialog(a: Studio) {
   a.stop()
   const animation = s.mode === 'animate'
   const last = animation ? a.clip.output : a.p.output
-  const gif = animation && hasMotion(a.clip) && last?.format !== 'png'
   showDialog(
-    '导出作品',
+    animation ? '导出 GIF' : '导出四面图',
     `<div class="exportOptions">
   <div id="outputPreview" class="checker"><canvas id="thumbOut"></canvas></div>
   <div class="exportFields">
-   <label>文件格式<select id="exportFormat"><option value="png">${animation ? 'PNG 当前帧' : 'PNG 静态图片'}</option>${animation ? '<option value="gif" ' + (gif ? 'selected' : '') + '>GIF 循环动画</option>' : '<option value="sheet">四面展示图 PNG</option>'}</select></label>
+   <input type="hidden" id="exportFormat" value="${animation ? 'gif' : 'sheet'}">
    <label>长边尺寸<select id="exportSize"></select></label>
    <label id="fpsBox" hidden>每秒帧数<select id="fps">${frameRates.map((n) => '<option ' + (n === (last?.fps ?? 12) ? 'selected' : '') + '>' + n + '</option>').join('')}</select></label>
    <label class="row toggle" id="standBox" hidden>使用标准站姿<input id="stand" type="checkbox" ${last?.stand === false ? '' : 'checked'}></label>
@@ -91,15 +91,13 @@ export function exportDialog(a: Studio) {
   </div>
  </div>
  <p class="dim" id="lengthInfo"></p>
- <div class="buttons4 space-top">${button('x:render', '渲染图片', 'ImageDown', 'secondary')}${button('x:bundle', '成套出图', 'Boxes', 'secondary')}${button('x:batch', '批量交付', 'Layers', 'outline')}${button('x:templates', '我的模板', 'Bookmark', 'outline')}</div>
- <div class="exportButtons">${button('download', '下载作品', 'Download', 'primary full')}${button('cancelOutput', '取消导出', 'X', 'outline full', '', 'hidden')}</div>
- <div class="save-options">${button('save', '工程 .mccag3d', 'Save', 'secondary') + button('modelExport', '模型 .mcmodel', 'FileBox', 'secondary') + button('saveBB', '导出 .bbmodel', 'Box', 'outline')}</div>
- <p class="dim">工程会保留场景、动画和工作区。模型可单独分享角色或配件。</p>`,
+ <div class="buttons4 space-top">${button('x:render', '渲染图片', 'ImageDown', 'secondary')}${button('x:bundle', '套图与批量', 'Boxes', 'secondary')}${button('x:templates', '我的模板', 'Bookmark', 'outline')}</div>
+ <div class="exportButtons">${button('download', '下载作品', 'Download', 'primary full')}${button('cancelOutput', '取消导出', 'X', 'outline full', '', 'hidden')}</div>`,
     true,
   )
   const size = $<HTMLSelectElement>('exportSize'),
-    format = $<HTMLSelectElement>('exportFormat')
-  if (!animation && last?.format === 'sheet') format.value = 'sheet'
+    format = $<HTMLInputElement>('exportFormat')
+  if (!animation) format.value = 'sheet'
   const adjust = () => {
     const kind = format.value as OutputSettings['format']
     const preferred =
@@ -136,10 +134,6 @@ export function exportDialog(a: Studio) {
     a.gizmo.configure(a.p)
     a.invalidate()
   }
-  format.onchange = () => {
-    adjust()
-    preview()
-  }
   $('stand').onchange = preview
   size.onchange = () => updateExport(a)
   $('fps').onchange = () => updateExport(a)
@@ -148,12 +142,15 @@ export function exportDialog(a: Studio) {
   preview()
 }
 let cancelled = false
-export const cancelOutput = () => (cancelled = true)
+export const cancelOutput = () => {
+  cancelled = true
+  cancelVideo()
+}
 export async function download(a: Studio) {
   if (a.exporting) return
   a.stop()
   const { w, h } = dimensions(a),
-    gif = $<HTMLSelectElement>('exportFormat').value === 'gif',
+    gif = $<HTMLInputElement>('exportFormat').value === 'gif',
     fps = +$<HTMLSelectElement>('fps').value
   const frames = gif ? Math.max(1, Math.ceil(a.clip.duration * fps)) : 1
   const alpha = $<HTMLInputElement>('alpha').checked
@@ -186,7 +183,7 @@ export async function download(a: Studio) {
   }
   try {
     if (!gif) {
-      const sheet = $<HTMLSelectElement>('exportFormat').value === 'sheet'
+      const sheet = $<HTMLInputElement>('exportFormat').value === 'sheet'
       if (sheet) drawSheet(a, p, w, h, $<HTMLInputElement>('stand').checked, canvas)
       else render()
       saveFile(await png(canvas), file + (sheet ? '-四面展示' : '') + '.png')
@@ -227,7 +224,7 @@ export async function download(a: Studio) {
       )
     }
     const output: OutputSettings = {
-      format: $<HTMLSelectElement>('exportFormat').value as OutputSettings['format'],
+      format: $<HTMLInputElement>('exportFormat').value as OutputSettings['format'],
       size: +$<HTMLSelectElement>('exportSize').value,
       fps,
       alpha,

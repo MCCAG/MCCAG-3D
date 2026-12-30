@@ -1,4 +1,4 @@
-import { keyTimes, locked } from './actions.ts'
+import { find, keyTimes, locked } from './actions.ts'
 import { nearTime } from './cameraMotion.ts'
 import { clamp, round } from './project.ts'
 import { session as s } from './session.ts'
@@ -40,17 +40,42 @@ function editTime(a: Studio) {
 // cancelling or dropping on an existing key cannot destroy that key.
 export function timelineInput(a: Studio) {
   const bottom = $('bottom')
+  const setHeight = (height: number) =>
+    bottom.style.setProperty('--th5', clamp(height, 154, innerHeight * 0.64) + 'px')
+  bottom.addEventListener('dblclick', (e) => {
+    if ((e.target as Element).closest('#timeResize5')) bottom.style.removeProperty('--th5')
+  })
+  bottom.addEventListener('keydown', (e) => {
+    if (!(e.target as Element).closest('#timeResize5') || !['ArrowUp', 'ArrowDown'].includes(e.key))
+      return
+    e.preventDefault()
+    e.stopPropagation()
+    setHeight(bottom.offsetHeight + (e.key === 'ArrowUp' ? 26 : -26))
+  })
   bottom.addEventListener('click', (e) => {
     if (!a.busy && !a.exporting && (e.target as Element).closest('#timecode')) editTime(a)
   })
   bottom.addEventListener('pointerdown', (e) => {
     if (!e.isPrimary || e.button !== 0 || a.busy || a.exporting || s.mode !== 'animate') return
-    const marker = (e.target as Element).closest<HTMLElement>('.marker.active,.camera-marker')
+    const grip = (e.target as Element).closest<HTMLElement>('#timeResize5')
+    if (grip) {
+      e.preventDefault()
+      const initial = bottom.offsetHeight
+      grip.setPointerCapture(e.pointerId)
+      grip.onpointermove = (ev) => setHeight(initial + e.clientY - ev.clientY)
+      grip.onlostpointercapture = () => {
+        grip.onpointermove = null
+      }
+      return
+    }
+    const marker = (e.target as Element).closest<HTMLElement>('.marker')
     if (!marker) return
     const camera = marker.classList.contains('camera-marker')
-    if (!camera && (!a.current || locked(a.p, a.current))) return
+    const id = marker.closest<HTMLElement>('[data-owner]')?.dataset.owner ?? s.selected
+    const target = find(a.p, id)
+    if (!camera && (!target || locked(a.p, target))) return
     const clip = a.clip,
-      keys = camera ? a.cameraTrack.keys : clip.tracks[s.selected]
+      keys = camera ? a.cameraTrack.keys : clip.tracks[id]
     const start = Number(marker.dataset.act?.split(':')[1])
     const key = keys?.find((k) => nearTime(k.time, start))
     if (!key) return
@@ -105,7 +130,7 @@ export function timelineInput(a: Studio) {
         notify('这里已有关键帧，请拖到其他位置')
         return
       }
-      a.jump(time, camera ? 'camera' : 'parts')
+      a.jump(time, camera ? 'camera' : 'parts', id)
       void a.commit(() => {
         key.time = time
         keys.sort((a, b) => a.time - b.time)

@@ -18,7 +18,7 @@ import {
   zipGroup,
 } from './delivery.ts'
 import type { FrameOverride, Download } from './delivery.ts'
-import { readCharacter, dressCharacter } from './templateData.ts'
+import { readCharacter, batchCharacter } from './templateData.ts'
 import type { Character } from './templateData.ts'
 import { saveTemplate, templateFromId } from './templateDialog.ts'
 import { entries, filePick } from './localShelf.ts'
@@ -77,9 +77,18 @@ export class Bundle {
   delay = 0
   large = 0
   wrapper!: HTMLElement
+  private single: Row[]
+  private multiple: Row[] = []
+  private templateId = ''
+  private original: Project
+  private listeners = new AbortController()
+  private keepGroup = false
+  private keepText = false
+  private advanced = false
+  private reviewed = 0
   constructor(a: Studio, p: Project, batch: boolean) {
     this.a = a
-    this.base = p
+    this.original = this.base = p
     this.batch = batch
     this.r = structuredClone(p.delivery ?? deliveryDefaults())
     if (!batch || !p.delivery) this.r.clip = Math.min(s.activeClip, p.clips.length - 1)
@@ -87,22 +96,29 @@ export class Bundle {
     if (!hasMotion(p.clips[this.r.clip]) && this.r.animation === 0)
       this.r.animation = hasPlayer(p) ? 1 : 2
     if (!hasPlayer(p) && this.r.animation === 1) this.r.animation = 2
-    if (!batch)
-      this.rows.push(
-        makeRow(
-          skinOf(p)?.name && skinOf(p)!.name !== '示例皮肤.png'
-            ? skinOf(p)!.name.replace(/\.png$/i, '')
-            : p.name,
-        ),
-      )
+    this.single = [
+      makeRow(
+        skinOf(p)?.name && skinOf(p)!.name !== '示例皮肤.png'
+          ? skinOf(p)!.name.replace(/\.png$/i, '')
+          : p.name,
+      ),
+    ]
+    this.rows = batch ? this.multiple : this.single
   }
   active() {
     return this.wrapper?.isConnected && modal().open
   }
   project(row: Row) {
-    return row.skin ? dressCharacter(this.base, row.skin) : snapshot(this.base)
+    return row.skin
+      ? batchCharacter(this.base, row.skin, this.keepGroup, this.keepText)
+      : snapshot(this.base)
   }
   open() {
+    this.generation++
+    this.large++
+    this.listeners.abort()
+    this.listeners = new AbortController()
+    clearTimeout(this.delay)
     const { r, base: p, batch } = this
     const clipOptions = p.clips
       .map((clip, i) =>
@@ -111,18 +127,21 @@ export class Bundle {
           : '',
       )
       .join('')
+    const group = p.parts.some((n) => n.role === 'guest_player' || n.figure)
+    const text = !!(p.photo?.caption || p.photo?.subtitle || p.photo?.banner)
     const controls = `<div class="pack-top4">
-      <div><strong>${esc(p.name)}</strong><span class="note4"> · ${batch ? '按角色分文件夹' : '只下载勾选的成品'}</span></div>
-      <div class="buttons4">${batch ? '<select id="base4" aria-label="切换模板"><option value="">使用当前做法</option></select>' : hasPlayer(p) ? '<button id="startBatch4" class="small secondary">' + icon('Layers', 15) + '批量交付</button>' : ''}<button class="small secondary" id="saveBase4">${icon('Bookmark', 15)}存为模板</button></div>
-      </div>`
+      <div class="client5"><strong>给谁导出</strong>${hasPlayer(p) ? `<div class="segment"><button id="single5" class="${batch ? '' : 'on'}">当前角色</button><button id="startBatch4" class="${batch ? 'on' : ''}">多张皮肤</button></div>` : '当前模型'}</div>
+      <div class="buttons4">${batch ? '<select id="base4" aria-label="切换模板"><option value="">' + esc(this.original.name) + '</option></select>' : ''}
+      ${hasPlayer(p) ? '<button class="small secondary" id="saveBase4">' + icon('Bookmark', 15) + '存为模板</button>' : ''}</div></div>
+      <div class="what5"><strong>导出什么</strong>${batch && group ? toggle('keepGroup5', '保留合影', this.keepGroup) : ''}${batch && text ? toggle('keepText5', '保留文字', this.keepText) : ''}</div>`
     showDialog(
-      batch ? '批量交付' : '成套出图',
+      '套图与批量出图',
       `<div id="pack4">
       <fieldset id="choose4">${controls}
       ${
         batch
           ? `<div id="batchDrop4"><button id="more4" class="secondary">${icon('ImagePlus')}添加皮肤 PNG</button><span>或将多张皮肤拖到这里</span></div>
-        <div class="batch-check4">${products.map((t) => toggle('select-' + t, label(t, p), r.selected.includes(t))).join('')}</div><div id="rows4"></div>`
+        <div class="batch-check4">${products.map((t) => toggle('select-' + t, label(t, p), r.selected.includes(t))).join('')}</div><div id="batchPreview5" hidden><canvas id="checkImage5" class="checker"></canvas><div><strong id="checkName5"></strong><p id="checkHint5" class="dim"></p></div></div><div id="rows4"></div>`
           : `<div class="product-grid4">${products
               .map(
                 (t) => `<div class="product4" data-type4="${t}">
@@ -135,11 +154,11 @@ export class Bundle {
       <div class="settings4">
         <label>背景<select id="sky4">${option(deliverySkies, r.sky)}</select></label>
         <label>署名<input type="text" class="text-field" id="sign4" maxlength="60" value="${esc(r.signature)}" placeholder="选填工作室名称"></label>
-        <label>交付质量<select id="quality4"><option value="0" ${!r.draft ? 'selected' : ''}>正式成品</option><option value="1" ${r.draft ? 'selected' : ''}>低清看稿 · 带水印</option></select></label>
+        <label>用途<select id="quality4"><option value="0" ${!r.draft ? 'selected' : ''}>成图</option><option value="1" ${r.draft ? 'selected' : ''}>低清水印预览</option></select></label>
         <label>动图内容<select id="motion4">${clipOptions}${hasPlayer(p) ? '<option value="1" ' + (r.animation === 1 ? 'selected' : '') + '>挥手问好</option>' : ''}<option value="2" ${r.animation === 2 ? 'selected' : ''}>环绕展示</option></select></label>
       </div>
       <div class="pack-select4">${toggle('circle4', '圆形头像', r.round)}<button id="all4">全选</button><button id="still4">只选静图</button><button id="advanced4">更多设置 ${icon('ChevronDown', 15)}</button></div>
-      <div class="settings4 advanced4" hidden>
+      <div class="settings4 advanced4" ${this.advanced ? '' : 'hidden'}>
         <label>头像构图<select id="portrait4">${option(hasPlayer(p) ? ['智能特写', '沿用摄影', '只留头部'] : ['智能全景', '沿用摄影'], ['auto', 'photo', 'head'].indexOf(r.frame))}</select></label>
         <label>规格<select id="scale4">${option(['轻量', '标准', '高清'], r.scale)}</select></label>
         <label>帧率<select id="fps4">${frameRates.map((v) => '<option value="' + v + '" ' + (v === r.fps ? 'selected' : '') + '>' + v + ' 帧 / 秒</option>').join('')}</select></label>
@@ -150,7 +169,7 @@ export class Bundle {
       </fieldset>
       <div id="packProgress4" hidden><progress id="bar4" max="100" value="0"></progress><div class="row"><span id="prog4"></span><button id="stop4" class="outline">取消并保留已完成项</button></div></div>
       <div id="packError4" role="status"></div><div id="packLinks4" class="buttons4"></div>
-      <div class="row pack-footer4"><span id="summary4"></span><div class="buttons4"><button class="outline" id="retry4" hidden>重试失败项</button><button class="primary" id="go4">${icon('Download')}下载所选</button></div></div>
+      <div class="row pack-footer4"><span id="summary4"></span><div class="buttons4"><button class="outline" id="retry4" hidden>重试失败项</button><button class="primary" id="go4">${icon('Download')}下载</button></div></div>
       <div id="detail4" hidden></div></div>`,
       true,
     )
@@ -178,7 +197,7 @@ export class Bundle {
         else this.hideDetail()
       }
     }
-    modal().addEventListener('cancel', escape, true)
+    modal().addEventListener('cancel', escape, { capture: true, signal: this.listeners.signal })
     modal().addEventListener(
       'close',
       () => {
@@ -187,17 +206,29 @@ export class Bundle {
         this.cancel = true
         modal().removeEventListener('cancel', escape, true)
       },
-      { once: true },
+      { once: true, signal: this.listeners.signal },
     )
-    if ($('startBatch4'))
-      $('startBatch4').onclick = () =>
-        run(async () => {
-          const p = snapshot(this.base)
-          p.delivery = structuredClone(r)
-          if (!p.delivery.selected.length) p.delivery.selected = ['avatar', 'full', 'sheet']
-          await openBatch(this.a, [], p)
-        })
-    $('saveBase4').onclick = () => saveTemplate(this.a, this.base, this.r)
+    const switchClient = (batch: boolean) => {
+      if (this.running || this.batch === batch) return
+      this.batch = batch
+      this.rows = batch ? this.multiple : this.single
+      this.open()
+    }
+    if ($('startBatch4')) {
+      $('startBatch4').onclick = () => switchClient(true)
+      $('single5').onclick = () => switchClient(false)
+    }
+    if ($('keepGroup5'))
+      $('keepGroup5').onchange = () => {
+        this.keepGroup = input('keepGroup5').checked
+        this.redraw()
+      }
+    if ($('keepText5'))
+      $('keepText5').onchange = () => {
+        this.keepText = input('keepText5').checked
+        this.redraw()
+      }
+    if ($('saveBase4')) $('saveBase4').onclick = () => saveTemplate(this.a, this.base, this.r)
     $('all4').onclick = () => {
       r.selected = [...products]
       this.checks()
@@ -209,6 +240,7 @@ export class Bundle {
     $('advanced4').onclick = () => {
       const pane = this.wrapper.querySelector<HTMLElement>('.advanced4')!
       pane.hidden = !pane.hidden
+      this.advanced = !pane.hidden
       if (!pane.hidden) $('go4').scrollIntoView({ block: 'nearest' })
     }
     for (const type of products) {
@@ -268,16 +300,18 @@ export class Bundle {
         if (!this.active()) return
         const select = $<HTMLSelectElement>('base4')
         for (const e of list) select.add(new Option(e.title, e.id))
+        select.value = this.templateId
         select.onchange = () =>
           run(async () => {
-            if (!select.value) return
-            const p = await templateFromId(select.value)
-            if (!this.active()) return
-            const app = new Bundle(this.a, p, true)
-            app.rows = this.rows
-            app.open()
-            const opt = $<HTMLSelectElement>('base4')
-            opt.options[0].textContent = p.name
+            const id = select.value
+            const p = id ? await templateFromId(id) : this.original
+            if (!this.active() || !select.isConnected || select.value !== id) return
+            this.templateId = id
+            this.base = p
+            this.keepGroup = this.keepText = false
+            if (!p.clips[r.clip]) r.clip = 0
+            if (r.animation === 0 && !hasMotion(p.clips[r.clip])) r.animation = 1
+            this.open()
           })
       })
     }
@@ -302,8 +336,9 @@ export class Bundle {
       (this.batch || num > 1 ? ' · ZIP' : '') +
       (fails ? ' · ' + fails + ' 项异常' : '')
     $('retry4').hidden = !fails
-    input('go4').disabled = !num || this.running
-    input('saveBase4').disabled = !this.r.selected.length || !hasPlayer(this.base)
+    input('go4').disabled = !num || this.running || (this.batch && this.reviewed !== this.generation)
+    $('go4').innerHTML = icon('Download') + '下载 ' + num + ' 项'
+    if ($('saveBase4')) input('saveBase4').disabled = !this.r.selected.length || !hasPlayer(this.base)
     input('scale4').disabled = this.r.draft
     const r = this.r
     const text = r.draft ? '看稿会在所有成品上叠加水印。' : '正式透明立绘不含背景、阴影和署名。'
@@ -311,7 +346,7 @@ export class Bundle {
       text +
       ' ' +
       (r.selected.includes('gif') ? motion(this.base, r).clip.name + ' · ' + r.fps + ' 帧 / 秒。' : '') +
-      ' 交付包不含原皮肤和工程。'
+      ' 不含原皮肤和工程。'
     for (const t of products) {
       const info =
         dimensions4(this.base, r, t, 0, this.a.lastRatio).join(' × ') +
@@ -327,8 +362,10 @@ export class Bundle {
   redraw() {
     if (this.running || !this.active()) return
     const version = ++this.generation
-    if (this.batch) this.list()
-    else
+    if (this.batch) {
+      this.list()
+      $('batchPreview5').hidden = true
+    } else
       for (const t of products)
         this.wrapper
           .querySelector('[data-type4="' + t + '"]')!
@@ -341,6 +378,7 @@ export class Bundle {
     )
   }
   async preview(version: number) {
+    const first = this.rows.find((row) => row.skin && row.enabled)
     for (const [i, row] of this.rows.entries()) {
       if (!this.active() || version !== this.generation) return
       if (this.batch && !row.skin) continue
@@ -356,6 +394,29 @@ export class Bundle {
           const sample = prepareProduct(stage, p, this.r, type, row.fit)
           sample.draw(c, w, h)
           c.dataset.done = 'true'
+          if (this.batch && first === row && this.r.selected[0] === type) {
+            const [w, h] = dimensions4(p, this.r, type, 360, this.a.lastRatio)
+            sample.draw($('checkImage5'), w, h)
+            $('checkName5').textContent = '检查图 · ' + row.name + ' · ' + label(type, p)
+            $('checkHint5').textContent = [
+              this.base.parts.some((n) => n.role === 'guest_player' || n.figure)
+                ? this.keepGroup
+                  ? '已保留合影'
+                  : '已排除其他人物'
+                : '',
+              this.base.photo?.caption || this.base.photo?.subtitle || this.base.photo?.banner
+                ? this.keepText
+                  ? '已保留文字'
+                  : '已移除原文字'
+                : '',
+              '点击下方缩略图放大',
+            ]
+              .filter(Boolean)
+              .join(' · ')
+            $('batchPreview5').hidden = false
+            this.reviewed = version
+            this.summary()
+          }
           await tick()
         }
       })
@@ -364,7 +425,7 @@ export class Bundle {
   async add(files: File[]) {
     if (this.running || !this.active()) return
     if (this.rows.length + files.length > 50) throw Error('单批最多 50 张皮肤，请分批添加')
-    const names = new Set(this.rows.map((t) => t.name.toLowerCase()))
+    const names = new Set(this.multiple.map((t) => t.name.toLowerCase()))
     for (const file of files) {
       const row = makeRow(uniqueFolder(file.name.replace(/\.png$/i, ''), names))
       row.file = file
@@ -374,7 +435,7 @@ export class Bundle {
         row.error = invalid(e)
         row.enabled = false
       }
-      this.rows.push(row)
+      this.multiple.push(row)
       if (!this.active()) return
     }
     this.redraw()
@@ -398,7 +459,7 @@ export class Bundle {
       const row = this.rows[i]
       div.querySelector<HTMLInputElement>('.enable4')!.onchange = (e) => {
         row.enabled = (e.target as HTMLInputElement).checked
-        this.summary()
+        this.redraw()
       }
       div.querySelector<HTMLElement>('.remove4')!.onclick = () => {
         this.rows.splice(i, 1)
@@ -531,7 +592,7 @@ export class Bundle {
         row.skin!.slim = !!j
         this.hideDetail()
       }
-      const p = dressCharacter(this.base, { ...row.skin!, slim: !!j })
+      const p = batchCharacter(this.base, { ...row.skin!, slim: !!j }, this.keepGroup, this.keepText)
       await capture(async (stage) => {
         await stage.load(p)
         if (id !== this.large || !this.active()) return
@@ -713,7 +774,7 @@ export class Bundle {
       const zip = await zipGroup(group)
       const name =
         safeName(this.base.name) +
-        (this.batch ? '-批量交付' : '-套图') +
+        (this.batch ? '-批量出图' : '-套图') +
         (groups.length > 1 ? '-' + (i + 1) : '') +
         '.zip'
       if (i === 0) saveFile(zip, name)

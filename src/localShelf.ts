@@ -100,7 +100,8 @@ export async function shelf(kind: Shelf, action?: string, id?: string) {
     )
     .join('')
   const controls = closet
-    ? button('x:collect', '收藏所选', 'Bookmark', 'secondary') +
+    ? button('crown', '星翼王冠', 'Crown', 'outline', '试戴示例配件') +
+      button('x:collect', '收藏所选', 'Bookmark', 'secondary') +
       button('x:pixel', '像素配件', 'Plus', 'primary')
     : button('x:importTemplate', '从文件打开', 'FolderOpen', 'outline') +
       button('x:saveTemplate', '存为我的模板', 'Plus', 'primary')

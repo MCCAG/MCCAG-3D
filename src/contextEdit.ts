@@ -1,7 +1,7 @@
 import type { Studio } from './studio.ts'
 import type { Part, Key, CameraKey } from './project.ts'
 import { clamp, round, transform } from './project.ts'
-import { keyframe, keyTimes, locked, samplePart } from './actions.ts'
+import { keyframe, locked, samplePart } from './actions.ts'
 import { findCameraKey, putCameraKey, sampleCamera } from './cameraMotion.ts'
 import { editingCamera, session as s } from './session.ts'
 import { command } from './commands.ts'
@@ -94,7 +94,12 @@ export function timelineTime(a: Studio, target: HTMLElement, x: number) {
   if (exact) return +exact
   const r = (target.closest('.frames') || document.querySelector('.frames'))!.getBoundingClientRect()
   const track = target.closest<HTMLElement>('[data-track]')?.dataset.track || s.track
-  const times = track === 'camera' ? a.cameraTrack.keys.map((k) => k.time) : keyTimes(a.clip)
+  const times =
+    track === 'camera'
+      ? a.cameraTrack.keys.map((k) => k.time)
+      : (a.clip.tracks[target.closest<HTMLElement>('[data-owner]')?.dataset.owner ?? s.selected]?.map(
+          (k) => k.time,
+        ) ?? [])
   const time = clamp((x - r.left) / Math.max(1, r.width), 0, 1) * a.clip.duration
   const near = times.filter((t) => (Math.abs(time - t) * r.width) / a.clip.duration <= 7)
   return near.sort((u, v) => Math.abs(u - time) - Math.abs(v - time))[0] ?? round(time)
@@ -141,7 +146,7 @@ export function cameraItems(a: Studio): List {
     action('上一镜头帧', 'SkipBack', run('prevKey'), '←'),
     action('下一镜头帧', 'SkipForward', run('nextKey'), '→'),
     action('切到部件动画', 'Boxes', run('track:parts')),
-    action('定格拍摄', 'Camera', run('freeze')),
+    action('定格到摄影', 'Camera', run('freezeOptions')),
     action('预览动画', 'Play', run('play'), '空格'),
   ]
 }
@@ -196,7 +201,7 @@ export function animationItems(a: Studio, target: Part | undefined, time: number
     action('上一关键帧', 'SkipBack', run('prevKey'), '←'),
     action('下一关键帧', 'SkipForward', run('nextKey'), '→'),
     action('切到镜头动画', 'Camera', run('track:camera')),
-    action('定格拍摄', 'Camera', run('freeze')),
+    action('定格到摄影', 'Camera', run('freezeOptions')),
     action('预览动画', 'Play', run('play'), '空格'),
   ]
 }
@@ -237,12 +242,22 @@ export function paintItems(a: Studio, color?: string, texture = s.texture, targe
         s.texture = texture
       }),
     },
+    action('选择', 'MousePointer2', run('tool:select'), 'V'),
+    more(
+      '绘制范围',
+      'Scan',
+      ['当前面', '部件', '整张贴图'].map((label, i) => ({
+        label,
+        active: s.paintScope === ['face', 'part', 'all'][i],
+        run: run('scope:' + ['face', 'part', 'all'][i]),
+      })),
+    ),
     action('画笔', 'Pencil', run('tool:pen'), 'B'),
     action('橡皮擦', 'Eraser', run('tool:rubber'), 'E'),
     action('填充', 'PaintBucket', run('tool:fill'), 'G'),
     action('局部换色', 'Palette', onPart('x:dye')),
     action('检查接缝', 'Scan', onPart('x:seams')),
-    action('改稿对照', 'FlipHorizontal2', run('x:compare')),
+    action('前后对比', 'FlipHorizontal2', run('x:compare')),
     more(
       '笔刷大小',
       'Brush',

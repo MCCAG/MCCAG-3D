@@ -16,9 +16,10 @@ import { applySkin, analyzeSkin } from './images.ts'
 const input = (k: string) => $<HTMLInputElement>(k)
 const option = (n: Part, v: string) =>
   '<option value="' + n.id + '" ' + (n.id === v ? 'selected' : '') + '>' + esc(n.name) + '</option>'
-function cubes(a: Studio) {
+function cubes(a: Studio, boxes = false) {
   const result = a.p.parts.filter(
-    (n) => n.kind === 'cube' && Object.values(n.faces).some((f) => !!f.texture),
+    (n) =>
+      n.kind === 'cube' && (!boxes || !n.primitive) && Object.values(n.faces).some((f) => !!f.texture),
   )
   if (!result.length) throw Error('请先选择有贴图的部件')
   const current =
@@ -35,7 +36,7 @@ export function recolor(a: Studio) {
     Object.values(current.faces).find((f) => f.texture === s.texture)?.texture ??
     Object.values(current.faces).find((f) => f.texture)?.texture
   const tile = a.stage.model.tiles.get(target ?? '')
-  if (!tile) throw Error('请先选择纹理')
+  if (!tile) throw Error('请先选择贴图')
   const available = result.filter(
     (n) => !locked(a.p, n) && Object.values(n.faces).some((f) => f.texture === target),
   )
@@ -184,7 +185,7 @@ export function recolor(a: Studio) {
   select()
 }
 export function seamDialog(a: Studio) {
-  const { current, result } = cubes(a)
+  const { current, result } = cubes(a, true)
   const skin = skinOf(a.p)
   let chosen = current.id,
     index = 0
@@ -236,7 +237,7 @@ export function seamDialog(a: Studio) {
     input('toPaint4').disabled = !pairs.length
     g.clearRect(0, 0, target.width, target.height)
     if (!pairs.length) {
-      $('warning4').textContent = '此部件没有两块相邻的纹理面'
+      $('warning4').textContent = '此部件没有两块相邻的贴图面'
       $('rimA4').textContent = $('rimB4').textContent = ''
       target.onclick = null
       return

@@ -78,3 +78,15 @@ export function sampleScale(o: RenderSpec, limit = 4096) {
   if (side > max) throw Error('当前设备最大支持 ' + max + ' 像素，请调低尺寸')
   return o.high ? Math.min(2, max / side) : 1
 }
+
+export function shotSize(frame: string, aspect: number, chosen: Pick<RenderSpec, 'width' | 'height'>) {
+  const [a, b] = frame === '自由' ? [aspect, 1] : frame.split(':').map(Number)
+  const [w, h] = frameSize(Math.max(1 / 64, Math.min(64, a / b)), Math.max(chosen.width, chosen.height))
+  return { width: w, height: h }
+}
+export function savedFrame(frame: string, w: number, h: number) {
+  if (frame !== '自由') return frame
+  if (w < 1 || h < 1) return '1:1'
+  const label = ratioLabel(Math.round(w), Math.round(h))
+  return validRatio(label) ? label : ratioLabel(...frameSize(w / h, 4096))
+}

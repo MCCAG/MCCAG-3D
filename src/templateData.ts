@@ -1,3 +1,4 @@
+import { removeBranch } from './accessory.ts'
 import { sceneryIDs } from './sceneGraph.ts'
 import { applySkin, analyzeSkin, imageFile } from './images.ts'
 import { example, skinOf, transform, uid, camera, world } from './project.ts'
@@ -34,6 +35,7 @@ const optional: (keyof World)[] = [
   'ambientColor',
   'groundColor',
   'ground',
+  'lighting',
 ]
 export interface AssetChoice {
   background: boolean
@@ -83,12 +85,19 @@ export function reusable(
       continue
     }
     Object.assign(item, transform(n), { hidden: n.hidden, bend: n.bend, linked: n.linked })
-    if (item.kind === 'cube') item.inflate = n.inflate
+    if (item.kind === 'cube') {
+      item.inflate = n.inflate
+      if (n.emission !== undefined) item.emission = n.emission
+      if (n.emissionColor) item.emissionColor = n.emissionColor
+    }
   }
   const allowed = new Set(p.parts.map((n) => n.id))
   if (keep.accessories || keep.sets) {
     const ids = sceneryIDs(source)
-    const linked = source.parts.filter((n) => !n.role && (ids.has(n.id) ? keep.sets : keep.accessories))
+    for (const n of source.parts) if (n.lamp) ids.add(n.id)
+    const linked = source.parts.filter(
+      (n) => !n.role && !n.figure && (ids.has(n.id) ? keep.sets : keep.accessories),
+    )
     for (let i = 0; i < 64; i++) {
       const length = allowed.size
       for (const n of linked) if (!n.parent || allowed.has(n.parent)) allowed.add(n.id)
@@ -122,13 +131,28 @@ export function reusable(
             },
           }
         : {}),
+      ...(clip.video
+        ? {
+            video: {
+              fps: clip.video.fps,
+              quality: clip.video.quality,
+              format: clip.video.format,
+              resolution: clip.video.resolution,
+            },
+          }
+        : {}),
       ...(clip.output ? { output: output(clip.output) } : {}),
     }
   })
   const still = source.still
   if (still) {
     const idx = source.clips.findIndex((c) => c.id === still.id)
-    if (idx >= 0) p.still = { id: p.clips[idx].id, time: still.time }
+    if (idx >= 0)
+      p.still = {
+        id: p.clips[idx].id,
+        time: still.time,
+        ...(still.returnTo ? { returnTo: view(still.returnTo) } : {}),
+      }
   }
   return checkProject(p)
 }
@@ -156,4 +180,16 @@ export async function defaultWear(source: Project, p: Project) {
   clearGear(p)
   changeGear(p, options)
   checkProject(p)
+}
+
+export function batchCharacter(template: Project, skin: Character, keepGroup = false, keepText = false) {
+  const p = dressCharacter(template, skin)
+  if (!keepGroup)
+    for (const n of p.parts) if (n.role === 'guest_player' || n.figure) removeBranch(p, n.id)
+  if (!keepText && p.photo) {
+    p.photo.caption = ''
+    p.photo.subtitle = ''
+    p.photo.banner = 0
+  }
+  return p
 }

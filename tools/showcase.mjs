@@ -35,7 +35,17 @@ const download = async (key, file) => {
 }
 const render = async (name, format, size) => {
   await click('export')
-  await page.selectOption('#exportFormat', format)
+  if (format === 'png') {
+    await page.fill('#rw4', String(size))
+    await page.fill('#rh4', String(size))
+    const pending = page.waitForEvent('download', { timeout: 80000 })
+    await page.click('#renderSave4')
+    await (await pending).saveAs(name)
+    await page.waitForSelector('#modal', { state: 'hidden' })
+    return
+  }
+  await click('moreFormat')
+  assert.equal(await page.inputValue('#exportFormat'), format)
   await page.selectOption('#exportSize', String(size))
   if (format === 'gif') await page.selectOption('#fps', '12')
   await download('download', name)
@@ -57,7 +67,15 @@ try {
   await page.waitForSelector('body[data-ready=true]')
   await page.evaluate(() => document.fonts.ready)
   if ((await page.locator('html').getAttribute('data-theme')) === 'night') await click('theme')
+  await page.waitForFunction(() =>
+    Array.from(document.querySelectorAll('#bottom img')).every((x) => x.naturalWidth > 0),
+  )
   await shot('docs/studio.png')
+  await click('mode:model')
+  await click('add')
+  await page.locator('#modal').screenshot({ path: 'docs/shapes.png' })
+  await click('close')
+  await click('mode:photo')
   await click('files')
   await click('rename')
   await page.fill('#projectName', '星翼晴空')
@@ -82,6 +100,7 @@ try {
   await remember('半身头像')
   await render('release/星翼晴空-半身.png', 'png', 1024)
   await click('compose:face')
+  await click('dock:angle')
   await click('lens:2')
   await field('c.roll', -9)
   await field('c.pitch', 26)
@@ -93,9 +112,14 @@ try {
   await click('wave')
   await render('release/星翼晴空-挥手.gif', 'gif', 384)
   await click('track:camera')
+  await page.selectOption('#videoSpec5 [data-field="video.aspect"]', '16:9')
   await click('motion:orbit')
   await click('cameraTime:0.9')
   await shot('docs/animation.png')
+  await click('export')
+  await page.waitForSelector('#videoGo5:enabled')
+  await shot('docs/video.png')
+  await click('close')
   await page.locator('#bottom').screenshot({ path: 'work/showcase/tracks.png' })
   await render('release/星翼晴空-运镜.gif', 'gif', 512)
   await click('cameraTime:0')

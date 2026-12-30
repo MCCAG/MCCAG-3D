@@ -32,7 +32,7 @@ export function compareDialog(a: Studio) {
   now.world.top = '#c9e1ff'
   now.world.bottom = '#f9fcff'
   showDialog(
-    '改稿对照',
+    '前后对比',
     `<div class="row"><p class="note4">拖动任意一边同步旋转，滚轮同步缩放。</p><button id="oldSkin4" class="secondary">选择旧版 PNG</button></div>
     <div class="compare4"><div><canvas id="before4" width="512" height="512"></canvas><div id="beforeLabel4"></div></div>
     <div><canvas id="after4" width="512" height="512"></canvas><div>当前 · ${esc(source.name)}</div></div></div>

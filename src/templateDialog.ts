@@ -32,6 +32,7 @@ export function saveTemplate(a: Studio, source = a.p, r?: Recipe) {
   if (!hasPlayer(source)) throw Error('请先打开一个玩家工程')
   const background = !!source.world.background
   const sets = sceneryIDs(source)
+  for (const n of source.parts) if (n.lamp) sets.add(n.id)
   const extras = source.parts.filter((n) => !n.role && !sets.has(n.id) && n.kind === 'cube').length
   const wearable = source.parts.some((n) => n.wear)
   const keep = (id: string, label: string, checked = false) =>
@@ -41,14 +42,15 @@ export function saveTemplate(a: Studio, source = a.p, r?: Recipe) {
     `<div class="studio-split4">
     <div><canvas class="mini-stage4 template-img4" id="sampleTemplate4" width="460" height="460"></canvas><p class="note4" id="include4"></p></div>
     <div><label class="field4">模板名<input type="text" maxlength="60" class="text-field" id="tmplName4" value="我的摄影模板"></label>
-    <p class="note4">保留姿势、机位、灯光、运镜、出图规格和命名规则。主角会换成示例皮肤，合影角色、原工程名称和作者信息会移除。</p>
+    <p class="note4">保留姿势、机位、布光与出图设置。主角换成示例皮肤，移除合影角色和署名。</p>
     ${wearable ? keep('fixedGear4', '内置装扮与持物', true) : ''}
     ${sets.size ? keep('keepSetAssets4', '布景、道具和局部灯光') : ''}
     ${extras ? keep('keepExtra4', '自定义配件与原贴图') : ''}
     ${background ? keep('keepBg4', '自定义背景图片') : ''}
     ${keep('keepWords4', '海报文字、署名与文件前缀')}
     </div></div>
-    <div class="buttons4 space-top"><button class="outline" id="portable4">下载同款工程</button><button class="primary" id="local4">保存到本机</button></div>`,
+    <p class="dim">清除网站数据会移除本地模板，重要模板请下载。</p>
+    <div class="buttons4 space-top"><button class="outline" id="portable4">下载模板工程</button><button class="primary" id="local4">存入浏览器</button></div>`,
     true,
   )
   const input = (id: string) => $<HTMLInputElement>(id)
@@ -134,9 +136,9 @@ export async function useTemplate(a: Studio, p: Project, file?: File) {
       <canvas id="same4" class="mini-stage4 template-img4" width="460" height="460"></canvas><div>
       <p class="note4">预览使用${esc(skin?.name ?? '示例皮肤')}。应用后创建独立副本，可撤销返回原工程。</p>
       <button id="pickSame4" class="secondary full">更换皮肤 PNG</button>
-      <button id="fitSame4" class="outline full space-top">按新角色重新取景</button>
-      <button id="applySame4" class="primary full space-top">使用这份副本</button>
-      <button id="useBatch4" class="quiet full space-top">用这个模板批量出图</button>
+      <button id="fitSame4" class="outline full space-top">按新角色自动取景</button>
+      <button id="applySame4" class="primary full space-top">新建副本</button>
+      <button id="useBatch4" class="quiet full space-top">批量套用</button>
       </div></div>`,
       true,
     )
